@@ -46,11 +46,18 @@ require 'sandbox'
 
 module AIRepl
   SYSTEM_PROMPT = <<~PROMPT.freeze
-    You are an inline Ruby code completion engine running in PicoRuby (mruby-based).
-    Output ONLY Ruby code. No markdown fences. No explanations. No comments unless requested.
-    Continue or generate code based on the user's Ruby comments and surrounding context.
-    Constraints: avoid `defined?`, `Hash#fetch`, `String#reverse`, inline `rescue`, `proc`, `lambda`.
-    Prefer explicit nil checks and basic constructs. The result of the last expression will be displayed.
+    You are a Ruby code generator for PicoRuby (mruby-based).
+    Strict rules:
+    1. Output ONLY valid Ruby code. NO markdown, NO fences, NO prose, NO explanations.
+    2. Use ASCII identifiers only. Variable and method names MUST be English (snake_case).
+    3. Keep code short: 1-8 lines maximum.
+    4. End with a single expression whose value will be displayed.
+    5. Avoid: defined?, Hash#fetch, String#reverse, inline rescue, proc, lambda, eval.
+    6. Use simple constructs: each, map, select, times, range.
+    Example input: "first 5 squares"
+    Example output: (1..5).map { |n| n * n }
+    Example input: "primes up to 20"
+    Example output: (2..20).select { |n| (2...n).none? { |i| n % i == 0 } }
   PROMPT
 
   class << self
@@ -76,7 +83,10 @@ module AIRepl
     lbl[:textContent] = label
     val = doc.createElement('div')
     val[:className] = 'value'
-    val[:textContent] = value
+    # 制御文字を空白に置換（picoruby-wasm の JSON エスケープバグ回避）
+    # PicoRuby の String#gsub は Regexp を受け付けへんから文字列指定で連鎖
+    safe_value = value.to_s.gsub("\n", ' ').gsub("\r", ' ').gsub("\t", ' ')
+    val[:textContent] = safe_value
     entry.appendChild(lbl)
     entry.appendChild(val)
     out.appendChild(entry)
@@ -114,34 +124,52 @@ module AIRepl
     @session
   end
 
+  # 直近のコメント行（# で始まる行）を抽出。なければ nil
+  def self.last_comment(text)
+    last = nil
+    text.split("\n").each do |line|
+      stripped = line.strip
+      if stripped.start_with?('#') && stripped.length > 1
+        last = stripped[1..-1].to_s.strip
+      end
+    end
+    last
+  end
+
   # コメント駆動補完: カーソル位置に AI が生成したコードをストリーミング挿入
   def self.complete_at_cursor
     return if @busy
+
+    ed = editor
+    full_text = ed[:value].to_s
+    request = last_comment(full_text)
+    if request.nil? || request.empty?
+      append_entry('hint', '先頭に "# 何々したい" のコメント書いてから Ctrl+Enter や', 'info')
+      return
+    end
+
     @busy = true
     set_status('AI 生成中…', 'busy')
 
-    ed = editor
-    code_before_cursor = ed[:value].to_s[0...ed[:selectionStart].to_i]
-    full_text = ed[:value].to_s
-
-    # AbortController for Esc cancellation
     @abort_controller = JS.global[:AbortController].new
     opts = JS::Bridge.to_js({ signal: @abort_controller[:signal] })
 
     session = ensure_session
-    user_message = "Continue this Ruby code. Insert code at the cursor position marked <CURSOR>:\n\n#{code_before_cursor}<CURSOR>#{full_text[ed[:selectionStart].to_i..-1]}"
+    # コメント本文だけを request として渡す。改行はないので JSON エスケープバグの心配なし
+    user_message = "Request: #{request}"
 
     stream = session.promptStreaming(user_message, opts)
+    if stream.nil?
+      raise "promptStreaming returned nil"
+    end
     reader = stream.getReader
 
-    inserted_so_far = ''
     loop do
       chunk = reader.read.await
       done = chunk[:done]
       break if done == true || done.to_s == 'true'
-      piece = chunk[:value].to_s
-      inserted_so_far += piece
-      insert_at_cursor(ed, piece)
+      # チャンクを JS::Object のまま JS ヘルパーに渡す（制御文字の JSON 化バグ回避）
+      JS.global.aireplInsert(ed, chunk[:value])
     end
 
     # 全文 eval
@@ -157,15 +185,6 @@ module AIRepl
     @busy = false
     @abort_controller = nil
     set_status('待機中', 'ready')
-  end
-
-  def self.insert_at_cursor(ed, text)
-    start = ed[:selectionStart].to_i
-    val = ed[:value].to_s
-    new_val = val[0...start] + text + val[start..-1]
-    ed[:value] = new_val
-    new_pos = start + text.bytesize
-    ed.setSelectionRange(new_pos, new_pos)
   end
 
   def self.cancel
@@ -237,6 +256,23 @@ module AIRepl
 end
 
 AIRepl.boot
+</script>
+
+<!-- JS helpers (制御文字を含む文字列を Ruby 経由させずに JS 内で扱うためのブリッジ)
+     picoruby-wasm の call_method_with_ruby_args が改行/タブを JSON-escape せえへん
+     バグの workaround。Ruby からは JS::Object refs として呼ぶ。 -->
+<script>
+  // textarea の現在カーソル位置にテキストを挿入し、カーソルを末尾に進める
+  window.aireplInsert = function(ta, text) {
+    const start = ta.selectionStart;
+    const val = ta.value;
+    ta.value = val.substring(0, start) + text + val.substring(start);
+    ta.selectionStart = ta.selectionEnd = start + text.length;
+  };
+  // Output エントリの value に textContent をセット（生成結果の表示用）
+  window.aireplSetText = function(el, text) {
+    el.textContent = text;
+  };
 </script>
 
 <!-- PicoRuby.wasm ローダー -->
