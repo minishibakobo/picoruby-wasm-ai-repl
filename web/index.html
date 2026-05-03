@@ -26,6 +26,8 @@
     <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> Run （コメントあれば AI 補完→eval、無ければそのまま eval）
     <kbd>Esc</kbd> 中断
   </div>
+  <button id="btn-observe" type="button" title="ユーザが定義したクラス／メソッドを output に列挙">Observe</button>
+  <button id="btn-download" type="button" title="このセッションで成功した全 Run を picoruby-session.rb としてダウンロード">Download .rb</button>
   <button id="btn-reset" type="button" title="シーンと出力をクリア。Ruby VM の def はリロードまで残る">Reset Scene</button>
   <div id="status">起動中…</div>
 </div>
@@ -173,9 +175,111 @@
       "\nrescue => __airepl_err\n" +
       "  JS.global[:_aireplLastError] = __airepl_err.class.to_s + ': ' + __airepl_err.message\n" +
       "end\n";
-    return window.picorubyModule.ccall(
+    const taskId = window.picorubyModule.ccall(
       'picorb_create_task', 'number', ['string'], [wrapped]
     );
+    if (taskId >= 0 && cleaned.trim().length > 0) {
+      window._aireplSessionLog.push(cleaned);
+      // PicoRuby の Object.constants / ObjectSpace は動的定義クラスを載せて
+      // くれへんので、ソースから正規表現で抽出して別途追跡する
+      const matches = cleaned.matchAll(/^\s*(?:class|module)\s+([A-Z][A-Za-z0-9_]*)\b/gm);
+      for (const m of matches) {
+        window._aireplDefinedClasses.add(m[1]);
+      }
+    }
+    return taskId;
+  };
+
+  // セッションログ。Run が compile 通った順に積み上がる。Download .rb で書き出す
+  window._aireplSessionLog = [];
+
+  // ユーザが定義した class / module 名のセット
+  window._aireplDefinedClasses = new Set();
+  window.aireplListClasses = function() {
+    return Array.from(window._aireplDefinedClasses);
+  };
+
+  // セッションログを走査して class ごとに class_methods / instance_methods を
+  // 抽出し、表示用の単一行文字列の配列を返す。PicoRuby の introspection は
+  // 動的定義クラスに対応してへんので、ソース parsing で代替（粗いがデモには十分）。
+  window.aireplObserveLines = function() {
+    const log = window._aireplSessionLog;
+    const result = {};
+    const order = [];
+    for (const code of log) {
+      const lines = code.split('\n');
+      let currentClass = null;
+      for (const line of lines) {
+        const cm = line.match(/^\s*(?:class|module)\s+([A-Z][A-Za-z0-9_]*)/);
+        if (cm) {
+          currentClass = cm[1];
+          if (!result[currentClass]) {
+            result[currentClass] = { cmethods: new Set(), imethods: new Set() };
+            order.push(currentClass);
+          }
+          continue;
+        }
+        if (currentClass) {
+          const sm = line.match(/^\s*def\s+self\.([a-z_][A-Za-z0-9_?!]*)/);
+          if (sm) { result[currentClass].cmethods.add(sm[1]); continue; }
+          const dm = line.match(/^\s*def\s+([a-z_][A-Za-z0-9_?!]*)/);
+          if (dm) { result[currentClass].imethods.add(dm[1]); }
+        }
+      }
+    }
+    const out = [];
+    for (const name of order) {
+      const cms = Array.from(result[name].cmethods);
+      const ims = Array.from(result[name].imethods);
+      const cmS = cms.length ? cms.join(', ') : '(none)';
+      const imS = ims.length ? ims.join(', ') : '(none)';
+      out.push(name + '  cms=[' + cmS + ']  ims=[' + imS + ']');
+    }
+    return out;
+  };
+
+  // Ruby から output panel に行を追記（Repl.observe が利用）
+  window.aireplLog = function(text) {
+    const out = document.getElementById('output');
+    const entry = document.createElement('div');
+    entry.className = 'entry info';
+    const lbl = document.createElement('div');
+    lbl.className = 'label';
+    lbl.textContent = 'observe';
+    const val = document.createElement('div');
+    val.className = 'value';
+    val.textContent = String(text);
+    entry.appendChild(lbl);
+    entry.appendChild(val);
+    out.appendChild(entry);
+    out.scrollTop = out.scrollHeight;
+  };
+
+  // セッション全体を picoruby-session.rb としてダウンロード
+  window.aireplDownload = function() {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const lines = window._aireplSessionLog;
+    if (lines.length === 0) {
+      alert('まだ実行履歴ないで。Cmd/Ctrl+Shift+Enter でなんか走らせてから。');
+      return;
+    }
+    const header =
+      "# picoruby-wasm-ai-repl session export\n" +
+      "# generated: " + new Date().toString() + "\n" +
+      "# replay: paste into the editor or load file with picoruby-shell\n\n";
+    const body = lines.map((code, i) =>
+      "# ============ run " + (i + 1) + " ============\n" + code
+    ).join("\n\n");
+    const content = header + body + "\n";
+    const blob = new Blob([content], { type: 'text/x-ruby' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'picoruby-session-' + ts + '.rb';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 </script>
 
@@ -192,6 +296,23 @@ require 'js'
 #   - **トップレベル def とトップレベル定数は task 跨ぎで見えへん**（lexical scope の問題）
 #   - 解決策: ヘルパーは class 内に閉じ込める（class メソッド + class 内定数）
 # ------------------------------------------------------------------
+
+# 自己観察モジュール。
+# PicoRuby の Object.constants / ObjectSpace / const_get は動的定義クラスを
+# 反映せえへんため、JS 側でセッションログのソースをパースして構造を抽出する
+# (window.aireplObserveStructure)。粗いが Repl デモには十分。
+class Repl
+  def self.observe
+    JS.global.aireplLog("=== Repl.observe ===")
+    lines = JS.global.aireplObserveLines.to_a
+    if lines.empty?
+      JS.global.aireplLog("(まだ class が定着してへん)")
+      return 0
+    end
+    lines.each { |l| JS.global.aireplLog(l.to_s) }
+    lines.length
+  end
+end
 
 module AIRepl
   SYSTEM_PROMPT = <<~PROMPT.freeze
@@ -387,6 +508,14 @@ module AIRepl
 
     doc.getElementById('btn-reset').addEventListener('click') do |_event|
       reset_scene_output
+    end
+
+    doc.getElementById('btn-observe').addEventListener('click') do |_event|
+      Repl.observe
+    end
+
+    doc.getElementById('btn-download').addEventListener('click') do |_event|
+      JS.global.aireplDownload
     end
 
     if JS.global[:LanguageModel].is_a?(JS::Object)
