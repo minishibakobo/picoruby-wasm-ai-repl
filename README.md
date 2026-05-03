@@ -17,9 +17,41 @@ Chrome の組み込み AI（Gemini Nano / Prompt API）が **three.js を操作�
 
 | キー | 動作 |
 |------|------|
-| `Ctrl+Enter` | コメントから AI 補完 → 全文 eval → シーン反映 |
+| `Cmd/Ctrl+Shift+Enter` | コメントあれば AI 補完 → 全文 eval、無ければそのまま eval |
 | `Esc` | AI 生成を中断 |
-| `Ctrl+L` | シーンと出力をリセット（メッシュ全削除） |
+| Reset Scene ボタン | シーンと出力をクリア（VM の def はリロードまで残る） |
+
+## 永続化の挙動 — "汚染" できる
+
+ユーザコードは `picorb_create_task` 経由で main `mrb_state` に新タスクとして注入される。これにより:
+
+- **クラス定義は task 跨ぎで永続定着する**
+- **トップレベル `def` とトップレベル定数は task 跨ぎで見えへん**（lexical scope のため）
+
+なので、ヘルパーは class でまとめるパターンが基本:
+
+```ruby
+# Run #1
+class Lib
+  T = JS.global[:THREE]
+  S = JS.global[:scene]
+  A = JS.global[:animatedObjects]
+  def self.cube(color)
+    g = T[:BoxGeometry].new(1, 1, 1)
+    m = T[:MeshStandardMaterial].new(JS::Bridge.to_js({color: color}))
+    mesh = T[:Mesh].new(g, m); S.add(mesh); A.push(mesh)
+    mesh
+  end
+end
+```
+
+```ruby
+# Run #2 以降は何度でも呼べる
+Lib.cube(0xff3333)
+m = Lib.cube(0x33ccff); m[:position].set(2, 0, 0); m
+```
+
+リロードするまで `Lib` は VM に残る。「自分が育てたクラス」が積み上がっていく感覚。
 
 ## 動作要件
 
@@ -102,17 +134,20 @@ end
 
 ### 生成コードをその場で eval して three.js に反映
 
-`picoruby-sandbox` の `Sandbox#compile + execute + wait` で隔離スコープに評価:
+最初は `picoruby-sandbox` の Sandbox を使ってたけど、**1 インスタンスあたり 1 回しか compile/execute せえへん**制約があり、再利用すると 2 回目以降が静かに壊れる（result が常に nil、side effect も走らへん）。
 
-```ruby
-sb = Sandbox.new
-sb.compile(code) && sb.execute
-sb.wait(timeout: 10_000)
-sb.result   # 評価値
-sb.error    # 例外（あれば）
+そこで Emscripten の Module 経由で **C 関数 `picorb_create_task` を直接叩く**方式に切り替えた:
+
+```js
+// JS helper
+window.aireplRunInMain = function(textarea) {
+  return window.picorubyModule.ccall(
+    'picorb_create_task', 'number', ['string'], [textarea.value]
+  );
+};
 ```
 
-評価された Ruby の中から `JS.global[:scene].add(mesh)` などが呼ばれて、render loop が次フレームで描画する。
+これで毎 Run のコードが main `global_mrb` の新タスクとしてキューに積まれる。全タスクが同じ VM を共有するんで、`class Foo` が永続定着する。
 
 ## 制約・既知の落とし穴
 
@@ -122,8 +157,12 @@ sb.error    # 例外（あれば）
 
 ### PicoRuby (mruby) の制約
 - `defined?` / `Hash#fetch` / `String#reverse` / inline `rescue` / `proc` / `lambda` / `Math::PI` は使えへん（or 不安定）
+- `String#gsub` は **Regexp 引数を受け付けへん**（"undefined method 'length' for Regexp"）。文字列指定で連鎖させる
 - AI 生成コードがこれらを使うと runtime error になる。system prompt で抑制してるけど稀に出る → 出力パネルにエラー表示
-- Sandbox は外側のローカル変数を参照できへん（隔離スコープ）
+
+### Task 跨ぎのスコープ
+- `picorb_create_task` の各タスクは同じ `global_mrb` を共有するけど、タスクのトップレベル `def` と定数代入はそのタスク内に閉じる
+- 永続させたいヘルパーは class 定義に閉じ込める必要がある
 
 ### その他
 - AbortController で `Esc` キャンセルしても picoruby-wasm の await 機構が AbortError を綺麗に伝搬せえへん場合がある
