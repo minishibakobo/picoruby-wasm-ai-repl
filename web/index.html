@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>picoruby-wasm-ai-repl — AI generates Ruby, PicoRuby runs it</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="preloader">
+  <div class="msg">PicoRuby.wasm をロード中…</div>
+  <div class="sub">CDN から init.iife.js を取得しています</div>
+</div>
+
+<div id="header">
+  <h1>picoruby-wasm-ai-repl</h1>
+  <div class="spacer"></div>
+  <div class="help">
+    <kbd>Ctrl</kbd>+<kbd>Enter</kbd> AI 補完＆実行
+    <kbd>Esc</kbd> 中断
+    <kbd>Ctrl</kbd>+<kbd>L</kbd> 出力クリア
+  </div>
+  <div id="status">起動中…</div>
+</div>
+
+<div id="main">
+  <div id="editor-pane">
+    <div class="pane-label">Editor — comments drive the AI, code drives PicoRuby</div>
+    <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off"># コメント書いて Ctrl+Enter 押すと、AI が下にコード書いて即実行するで
+# 例: 1 から 20 までの素数を返す
+</textarea>
+  </div>
+  <div id="output-pane">
+    <div class="pane-label">Output — eval results &amp; errors</div>
+    <div id="output"></div>
+  </div>
+</div>
+
+<!-- ============================================================
+     Ruby application code (PicoRuby.wasm で実行)
+     JS は init.iife.js のみ。アプリロジックは全部 Ruby。
+     ============================================================ -->
+<script type="text/ruby">
+require 'js'
+require 'sandbox'
+
+module AIRepl
+  SYSTEM_PROMPT = <<~PROMPT.freeze
+    You are an inline Ruby code completion engine running in PicoRuby (mruby-based).
+    Output ONLY Ruby code. No markdown fences. No explanations. No comments unless requested.
+    Continue or generate code based on the user's Ruby comments and surrounding context.
+    Constraints: avoid `defined?`, `Hash#fetch`, `String#reverse`, inline `rescue`, `proc`, `lambda`.
+    Prefer explicit nil checks and basic constructs. The result of the last expression will be displayed.
+  PROMPT
+
+  class << self
+    attr_accessor :session, :abort_controller, :busy
+  end
+
+  def self.doc
+    JS.document
+  end
+
+  def self.set_status(text, kind = 'idle')
+    el = doc.getElementById('status')
+    el[:textContent] = text
+    el[:className] = kind
+  end
+
+  def self.append_entry(label, value, kind)
+    out = doc.getElementById('output')
+    entry = doc.createElement('div')
+    entry[:className] = "entry #{kind}"
+    lbl = doc.createElement('div')
+    lbl[:className] = 'label'
+    lbl[:textContent] = label
+    val = doc.createElement('div')
+    val[:className] = 'value'
+    val[:textContent] = value
+    entry.appendChild(lbl)
+    entry.appendChild(val)
+    out.appendChild(entry)
+    out[:scrollTop] = out[:scrollHeight].to_i
+  end
+
+  def self.clear_output
+    out = doc.getElementById('output')
+    out[:innerHTML] = ''
+  end
+
+  def self.editor
+    doc.getElementById('editor')
+  end
+
+  # AI セッション初期化（必要時）
+  def self.ensure_session
+    return @session if @session
+    avail = JS.global[:LanguageModel].availability.await.to_s
+    case avail
+    when 'available'
+      opts = JS::Bridge.to_js({
+        initialPrompts: [{ role: 'system', content: SYSTEM_PROMPT }]
+      })
+      @session = JS.global[:LanguageModel].create(opts).await
+    when 'downloadable', 'downloading'
+      append_entry('info', "モデルをダウンロード中…完了後にもう一度 Ctrl+Enter してや", 'info')
+      opts = JS::Bridge.to_js({
+        initialPrompts: [{ role: 'system', content: SYSTEM_PROMPT }]
+      })
+      @session = JS.global[:LanguageModel].create(opts).await
+    else
+      raise "LanguageModel availability=#{avail}. chrome://flags/#prompt-api-for-gemini-nano を有効化してや"
+    end
+    @session
+  end
+
+  # コメント駆動補完: カーソル位置に AI が生成したコードをストリーミング挿入
+  def self.complete_at_cursor
+    return if @busy
+    @busy = true
+    set_status('AI 生成中…', 'busy')
+
+    ed = editor
+    code_before_cursor = ed[:value].to_s[0...ed[:selectionStart].to_i]
+    full_text = ed[:value].to_s
+
+    # AbortController for Esc cancellation
+    @abort_controller = JS.global[:AbortController].new
+    opts = JS::Bridge.to_js({ signal: @abort_controller[:signal] })
+
+    session = ensure_session
+    user_message = "Continue this Ruby code. Insert code at the cursor position marked <CURSOR>:\n\n#{code_before_cursor}<CURSOR>#{full_text[ed[:selectionStart].to_i..-1]}"
+
+    stream = session.promptStreaming(user_message, opts)
+    reader = stream.getReader
+
+    inserted_so_far = ''
+    loop do
+      chunk = reader.read.await
+      done = chunk[:done]
+      break if done == true || done.to_s == 'true'
+      piece = chunk[:value].to_s
+      inserted_so_far += piece
+      insert_at_cursor(ed, piece)
+    end
+
+    # 全文 eval
+    run_editor_content
+  rescue => e
+    msg = e.message.to_s
+    if msg.include?('AbortError') || msg.include?('aborted')
+      append_entry('cancelled', '生成を中断しました', 'info')
+    else
+      append_entry('error', "AI: #{msg}", 'error')
+    end
+  ensure
+    @busy = false
+    @abort_controller = nil
+    set_status('待機中', 'ready')
+  end
+
+  def self.insert_at_cursor(ed, text)
+    start = ed[:selectionStart].to_i
+    val = ed[:value].to_s
+    new_val = val[0...start] + text + val[start..-1]
+    ed[:value] = new_val
+    new_pos = start + text.bytesize
+    ed.setSelectionRange(new_pos, new_pos)
+  end
+
+  def self.cancel
+    if @abort_controller
+      @abort_controller.abort
+      append_entry('cancel', 'aborting…', 'info')
+    end
+  end
+
+  # エディタ全文を Sandbox で eval
+  def self.run_editor_content
+    code = editor[:value].to_s
+    return if code.strip.empty?
+    sb = Sandbox.new
+    unless sb.compile(code)
+      append_entry('compile-error', 'syntax error', 'error')
+      return
+    end
+    sb.execute
+    finished = sb.wait(timeout: 10_000)
+    unless finished
+      append_entry('timeout', 'execution timed out (10s)', 'error')
+      sb.stop
+      return
+    end
+    err = sb.error
+    if err
+      append_entry('runtime-error', "#{err.class}: #{err.message}", 'error')
+    else
+      result = sb.result
+      append_entry('result', result.inspect, 'success')
+    end
+  rescue => e
+    append_entry('error', "#{e.class}: #{e.message}", 'error')
+  end
+
+  # 起動: イベントリスナ配線
+  def self.boot
+    set_status('待機中', 'ready')
+
+    editor.addEventListener('keydown') do |event|
+      key = event[:key].to_s
+      ctrl = event[:ctrlKey] == true || event[:metaKey] == true
+
+      if ctrl && key == 'Enter'
+        event.preventDefault
+        complete_at_cursor
+      elsif key == 'Escape'
+        cancel
+      elsif ctrl && (key == 'l' || key == 'L')
+        event.preventDefault
+        clear_output
+      end
+    end
+
+    # 起動チェック
+    if JS.global[:LanguageModel].is_a?(JS::Object)
+      append_entry('info', "Chrome 組み込み AI (LanguageModel) 検出。コメント書いて Ctrl+Enter !", 'info')
+    else
+      append_entry('error',
+        "LanguageModel API が見つからん。Chrome 138+ で chrome://flags/#prompt-api-for-gemini-nano を Enabled に",
+        'error')
+    end
+
+    # プリローダー消す
+    pre = doc.getElementById('preloader')
+    pre[:className] = 'hidden'
+  end
+end
+
+AIRepl.boot
+</script>
+
+<!-- PicoRuby.wasm ローダー -->
+<script>
+  // CDN 経由で init.iife.js 読み込み（picoruby-ot 流儀）
+  const loader = document.createElement('script');
+  loader.src = 'https://cdn.jsdelivr.net/npm/@picoruby/wasm-wasi@latest/dist/init.iife.js';
+  loader.onerror = () => {
+    document.querySelector('#preloader .msg').textContent = 'PicoRuby.wasm のロードに失敗';
+    document.querySelector('#preloader .sub').textContent = 'ネットワーク or CDN を確認してや';
+  };
+  document.body.appendChild(loader);
+</script>
+
+</body>
+</html>
