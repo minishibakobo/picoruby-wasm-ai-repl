@@ -37,6 +37,19 @@ body {
   background: #1a1a30;
 }
 
+#btn-reset {
+  font-family: inherit;
+  font-size: 11px;
+  color: #aab;
+  background: #1e1e3a;
+  border: 1px solid #4444aa;
+  padding: 4px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+#btn-reset:hover { border-color: #ff8b6b; color: #ff8b6b; }
+#btn-reset:active { background: #2a2a4a; }
+
 #status.ready { color: #4caf50; }
 #status.error { color: #ff6b6b; }
 #status.busy  { color: #ffaa3b; }

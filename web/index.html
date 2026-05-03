@@ -23,17 +23,17 @@
   <h1>picoruby-wasm-ai-repl × three.js</h1>
   <div class="spacer"></div>
   <div class="help">
-    <kbd>Ctrl</kbd>+<kbd>Enter</kbd> AI 補完＆実行
+    <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> Run （コメントあれば AI 補完→eval、無ければそのまま eval）
     <kbd>Esc</kbd> 中断
-    <kbd>Ctrl</kbd>+<kbd>L</kbd> シーン＋出力リセット
   </div>
+  <button id="btn-reset" type="button" title="シーンと出力をクリア。Ruby VM の def はリロードまで残る">Reset Scene</button>
   <div id="status">起動中…</div>
 </div>
 
 <div id="main">
   <div id="editor-pane">
-    <div class="pane-label">Editor — comments drive the AI, code drives PicoRuby + three.js</div>
-    <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off"># rotating red cube
+    <div class="pane-label">Editor — comments drive the AI, code drives PicoRuby + three.js (class はリロードまで永続)</div>
+    <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off"># class Lib に def self.cube(color) を生やす: 引数の色で立方体を追加して mesh 返す
 </textarea>
   </div>
   <div id="canvas-pane">
@@ -120,6 +120,17 @@
     ta.value = val.substring(0, start) + text + val.substring(start);
     ta.selectionStart = ta.selectionEnd = start + text.length;
   };
+
+  // Synchronously block default browser action for our shortcut.
+  // PicoRuby's keydown handler runs as a queued task (next RAF), so its
+  // event.preventDefault() lands too late to prevent native behavior like
+  // the macOS context-menu pop on Cmd+Enter. We catch it here at capture
+  // phase, synchronously, before Ruby's listener queues.
+  document.getElementById('editor').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.shiftKey && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+    }
+  }, true);
   window.aireplResetScene = function() {
     while (animatedObjects.length) {
       const obj = animatedObjects.pop();
@@ -140,6 +151,32 @@
       uniforms: uniformsRefOrNull || { time: { value: 0 } }
     });
   };
+
+  // Inject a new task into PicoRuby's main mrb_state. def/class/constants from
+  // the user code persist across calls because all tasks share the same VM.
+  // We pass the textarea as a JS::Object ref so multi-line content stays in
+  // JS memory (avoids picoruby-wasm's broken JSON encoding for control chars).
+  window.aireplRunInMain = function(textarea) {
+    if (!window.picorubyModule || !window.picorubyModule.ccall) {
+      console.error('[airepl] picorubyModule not ready');
+      return -1;
+    }
+    window._aireplLastError = null;
+    // Strip ``` markdown fences (AI sometimes adds them despite system prompt)
+    const cleaned = textarea.value
+      .split('\n')
+      .filter(line => !line.trim().match(/^```/))
+      .join('\n');
+    const wrapped =
+      "begin\n" +
+      cleaned +
+      "\nrescue => __airepl_err\n" +
+      "  JS.global[:_aireplLastError] = __airepl_err.class.to_s + ': ' + __airepl_err.message\n" +
+      "end\n";
+    return window.picorubyModule.ccall(
+      'picorb_create_task', 'number', ['string'], [wrapped]
+    );
+  };
 </script>
 
 <!-- ============================================================
@@ -147,42 +184,39 @@
      ============================================================ -->
 <script type="text/ruby">
 require 'js'
-require 'sandbox'
+
+# ------------------------------------------------------------------
+# main mrb_state での "汚染" 仕様メモ:
+#   - picorb_create_task() の各タスクは同じ global_mrb を共有する
+#   - **クラス定義は task 跨ぎで永続する**（class Foo は Object 配下の定数として残る）
+#   - **トップレベル def とトップレベル定数は task 跨ぎで見えへん**（lexical scope の問題）
+#   - 解決策: ヘルパーは class 内に閉じ込める（class メソッド + class 内定数）
+# ------------------------------------------------------------------
 
 module AIRepl
   SYSTEM_PROMPT = <<~PROMPT.freeze
-    You are a Ruby code generator for PicoRuby (mruby) running in a browser.
-    The page has three.js loaded with a scene already rendering at 60fps.
-    Globals you can access from Ruby:
-      JS.global[:THREE]              # the THREE namespace
-      JS.global[:scene]              # the active scene
-      JS.global[:camera]             # PerspectiveCamera
-      JS.global[:animatedObjects]    # array; pushed objects auto-rotate
-      JS.global.aireplResetScene     # remove all user-added objects
-    Patterns:
-      geom = JS.global[:THREE][:BoxGeometry].new(1, 1, 1)
-      mat  = JS.global[:THREE][:MeshNormalMaterial].new
-      mesh = JS.global[:THREE][:Mesh].new(geom, mat)
-      JS.global[:scene].add(mesh)
-      JS.global[:animatedObjects].push(mesh)
-      mesh[:position].set(0, 0, 0)
-    For colored material: JS.global[:THREE][:MeshStandardMaterial].new(JS::Bridge.to_js({color: 0xff0000, roughness: 0.4}))
-    Strict rules:
-    1. Output ONLY valid Ruby code. NO markdown fences, NO prose, NO explanation.
-    2. ASCII identifiers only. snake_case.
-    3. 1-15 lines.
-    4. End with the mesh as the final expression.
-    5. Avoid: defined?, Hash#fetch, inline rescue, proc, lambda, eval.
-    6. Always call aireplResetScene first to clear previous objects.
-    Example input: "rotating red cube"
-    Example output:
-    JS.global.aireplResetScene
-    geom = JS.global[:THREE][:BoxGeometry].new(1, 1, 1)
-    mat = JS.global[:THREE][:MeshStandardMaterial].new(JS::Bridge.to_js({color: 0xff3333, roughness: 0.4}))
-    mesh = JS.global[:THREE][:Mesh].new(geom, mat)
-    JS.global[:scene].add(mesh)
-    JS.global[:animatedObjects].push(mesh)
-    mesh
+    You write PicoRuby (mruby) code for three.js. Output ONLY Ruby. No markdown, no prose.
+    The VM is PERSISTENT across runs, BUT only **classes** survive task boundaries.
+    Top-level def and top-level constants do NOT survive.
+    So always wrap helpers in a class with class-methods + class-internal constants:
+
+      class Lib
+        T = JS.global[:THREE]
+        S = JS.global[:scene]
+        A = JS.global[:animatedObjects]
+        def self.cube(color)
+          g = T[:BoxGeometry].new(1,1,1)
+          m = T[:MeshStandardMaterial].new(JS::Bridge.to_js({color: color}))
+          mesh = T[:Mesh].new(g, m); S.add(mesh); A.push(mesh)
+          mesh
+        end
+      end
+
+    Then later runs can do: Lib.cube(0xff3333)
+    Color values: integer hex literals like 0xff3333. Never parse strings.
+    Avoid: defined?, Hash#fetch, inline rescue, proc, lambda, eval, Math::PI (use 3.14159).
+    When the request is "def X (in class Y)" — write the class definition with the method, do NOT call it.
+    When the request is "use Y.X" or just calls Y.X — call it, do NOT redefine the class.
   PROMPT
 
   class << self
@@ -217,10 +251,11 @@ module AIRepl
     out[:scrollTop] = out[:scrollHeight].to_i
   end
 
-  def self.clear_output_and_scene
+  def self.reset_scene_output
     out = doc.getElementById('output')
     out[:innerHTML] = ''
     JS.global.aireplResetScene
+    append_entry('reset', 'scene + output cleared. (def したメソッドは VM に残ったまま; リロードで全消去)', 'info')
   end
 
   def self.editor
@@ -253,17 +288,23 @@ module AIRepl
     @session
   end
 
-  def self.complete_at_cursor
+  # Cmd+Shift+Enter のメイン handler。コメントあれば AI 補完してから eval、
+  # コメント無ければ既存コードをそのまま eval する。Sandbox は永続なので
+  # 過去に定義した def/class/定数を呼べる。
+  def self.run_or_complete
     return if @busy
 
     ed = editor
     full_text = ed[:value].to_s
     request = last_comment(full_text)
+
+    # コメント無し: そのまま eval（汚染した Sandbox に対する関数呼び出しなど）
     if request.nil? || request.empty?
-      append_entry('hint', '先頭に "# 何をシーンに出すか" を書いてから Ctrl+Enter や', 'info')
+      run_editor_content
       return
     end
 
+    # コメントあり: AI 生成 → eval
     @busy = true
     set_status('AI 生成中…', 'busy')
 
@@ -304,26 +345,26 @@ module AIRepl
     end
   end
 
+  # main mrb_state にユーザコードを新タスクとして注入。同じ VM を共有するから
+  # def / class / 定数が次の Run でも生きとる = 本物の汚染。
+  # picoruby-sandbox は "1 インスタンスあたり 1 compile/execute" の制約があるため
+  # 不採用。ccall で picorb_create_task を直接叩いて main VM のタスクキューに積む。
   def self.run_editor_content
     code = editor[:value].to_s
     return if code.strip.empty?
-    sb = Sandbox.new
-    unless sb.compile(code)
-      append_entry('compile-error', 'syntax error', 'error')
+    task_id = JS.global.aireplRunInMain(editor).to_i
+    if task_id < 0
+      append_entry('compile-error', 'compile failed (see browser console)', 'error')
       return
     end
-    sb.execute
-    finished = sb.wait(timeout: 10_000)
-    unless finished
-      append_entry('timeout', 'execution timed out (10s)', 'error')
-      sb.stop
-      return
-    end
-    err = sb.error
-    if err
-      append_entry('runtime-error', "#{err.class}: #{err.message}", 'error')
-    else
-      append_entry('result', sb.result.inspect, 'success')
+    append_entry('queued', "task #{task_id} → main VM", 'info')
+    # タスクは非同期で走るので、少し待ってから rescue 経由で記録された
+    # エラーを引き取って表示する
+    JS.global.setTimeout(800) do
+      err = JS.global[:_aireplLastError]
+      if err.is_a?(JS::Object)
+        append_entry('runtime-error', err.to_s, 'error')
+      end
     end
   rescue => e
     append_entry('error', "#{e.class}: #{e.message}", 'error')
@@ -335,20 +376,23 @@ module AIRepl
     editor.addEventListener('keydown') do |event|
       key = event[:key].to_s
       ctrl = event[:ctrlKey] == true || event[:metaKey] == true
+      shift = event[:shiftKey] == true
 
-      if ctrl && key == 'Enter'
-        event.preventDefault
-        complete_at_cursor
+      if ctrl && shift && key == 'Enter'
+        run_or_complete
       elsif key == 'Escape'
         cancel
-      elsif ctrl && (key == 'l' || key == 'L')
-        event.preventDefault
-        clear_output_and_scene
       end
     end
 
+    doc.getElementById('btn-reset').addEventListener('click') do |_event|
+      reset_scene_output
+    end
+
     if JS.global[:LanguageModel].is_a?(JS::Object)
-      append_entry('info', 'AI 検出。コメント書いて Ctrl+Enter で three.js シーンに反映するで', 'info')
+      append_entry('info',
+        'AI 検出。Cmd/Ctrl+Shift+Enter で実行。def したメソッドは main VM に永続定着するで',
+        'info')
     else
       append_entry('error',
         'LanguageModel API なし。chrome://flags/#prompt-api-for-gemini-nano を Enabled に',
