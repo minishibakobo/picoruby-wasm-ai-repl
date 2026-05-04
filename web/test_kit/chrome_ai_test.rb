@@ -31,3 +31,17 @@ class ChromeAITranslatorTest < TestKit::Test
     assert(ChromeAI::Translator::Session.instance_methods.include?(:translate))
   end
 end
+
+class ChromeAISummarizerTest < TestKit::Test
+  def test_class_is_defined
+    assert(ChromeAI.const_defined?(:Summarizer))
+  end
+
+  def test_class_responds_to_create
+    assert(ChromeAI::Summarizer.respond_to?(:create))
+  end
+
+  def test_session_summarize_method_exists
+    assert(ChromeAI::Summarizer::Session.instance_methods.include?(:summarize))
+  end
+end
