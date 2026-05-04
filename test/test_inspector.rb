@@ -87,4 +87,21 @@ class TestInspector < Test::Unit::TestCase
     expected = '[{"type":"cube","color":"#ff3333","position":[0,0,0]}]'
     assert_equal expected, Inspector.encode_json(input)
   end
+
+  def test_color_to_hex_red
+    assert_equal '#ff3333', Inspector.color_to_hex(0xff3333)
+  end
+
+  def test_color_to_hex_white
+    assert_equal '#ffffff', Inspector.color_to_hex(0xffffff)
+  end
+
+  def test_color_to_hex_black
+    assert_equal '#000000', Inspector.color_to_hex(0x000000)
+  end
+
+  def test_color_to_hex_pads_short_value
+    assert_equal '#0000ff', Inspector.color_to_hex(0x0000ff)
+    assert_equal '#000010', Inspector.color_to_hex(16)
+  end
 end
