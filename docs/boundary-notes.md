@@ -52,3 +52,6 @@ Ruby 側で `JS.global.aireplRunString(...)` を呼ぶと内部で `picorb_creat
 
 ### 2026-05-04 — squiggly heredoc `<<~` の挙動疑惑 — 観察中
 Playground 修正の過程で playground.rb の `<<~RUBY ... RUBY` と string concat 版を試した。両方とも (上の入れ子 task 問題と相まって) Lib を登録できなかったので heredoc 単体の責任は確定してない。次回 single-task heredoc 試験 (`<<~SH; ...; SH` を editor で実行) で切り分ける。
+
+### 2026-05-04 — L2 (Repl) は L1 非依存を達成 — design-validated
+`grep "ChromeAI|LanguageModel|AIFlow" web/ruby/repl.rb` で実コード行ヒット 0 (コメントのみ)。Repl モジュールは DOM + JS bridge 呼び出しだけで成立しており、AI 認識を持ってない。レイヤード設計の第一段階の証跡。L1 (ChromeAI) を将来 mrbgem へ抽出するときに L2 とは絡まない可能性がここで担保された。
