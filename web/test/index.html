@@ -38,6 +38,7 @@
     const files = [
       '../test_kit/test_kit.rb',
       '../test_kit/test_kit_test.rb',
+      '../test_kit/chrome_ai_test.rb',
     ];
     const sources = await Promise.all(files.map(f =>
       fetch(f).then(r => {
