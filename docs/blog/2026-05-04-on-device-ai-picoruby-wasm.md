@@ -303,3 +303,31 @@ App.handle_inspect (PicoRuby)
 - `JS.global[:animatedObjects]` の length は `[:length].to_i` で取れるが、型は弱い JS。floor を取る前に `to_f` を経由するなど数値変換に気を使う
 - `mesh.material.color.getHex()` を Ruby 側から呼ぶ書き方が `color[:getHex].call.to_i` という JS bridge の作法
 - PicoRuby:wasm 固有制約: `String#rjust` が無いので、color hex の zero pad は `while length < 6 ... end` の手書きループで対応
+
+## 章 6: 次の山
+
+MVP が動いた今、3 つの方向があります。
+
+### (B) 観察対象の拡張
+
+`Object.constants` (top-level の定数や class)、例外発生時の backtrace、最後に評価された expression と結果、メソッド呼び出し履歴。これらを別タブとして並べていけば、複数観察対象の inspector に育ちます。タブを増やす実装は今回の MVP 構造に乗っかる範囲で済みます。
+
+### (2) PicoRuby runtime-level — 仮説 (e) の本丸
+
+picoruby-wasm が export している API の範囲で、VM heap や Class 階層、定義済みメソッドの網羅、メモリ使用量などを取り出して Nano に渡します。**Nano が「これは標準 MRI とは違う何か」と認識して読めるか**、それとも MRI の常識に引っ張られて間違った要約を出すか。観察結果は仮説 (e) の直接的な検証になります。
+
+### (3) WASM linear memory dump — 尖った実験
+
+`Module.HEAPU8` から linear memory の生バイト列を切り出し、Nano に raw byte dump を読ませる、という実験。**16 進数の羅列を見せて、PicoRuby のオブジェクトレイアウトを推測できるか?** Nano にとっては完全に未知の構造で、おそらく hallucination まみれの出力が出るでしょう。それでも構いません。「AI は raw bytes を読めなかった」という観測そのものがブログとして価値ある内容です。
+
+### 仮説 (c) の検証 ── AI と決定論ロジックの分業
+
+今回 MVP では「AI = 言語化、可視化(図) = なし」でした。可視化を入れるなら次の問いがあります: **可視化(数値→図)は決定論的ロジックでやり、AI は その上に "気づき・違和感・推測" を置くだけ、が正解か?** `[mesh×3 を箱の枠で描く]` までは js で書き、`「3 つの cube が X 軸に沿って並んでいるが、中央のものだけ材質が違うのが気になる」` を AI が添える。この分業仮説は、観察対象が複雑になる (B)(2)(3) で検証する価値が出てきます。
+
+### まとめ
+
+「AI でコード生成」では small model の限界に殴られましたが、「AI で観察+言語化」では small model でも実用域でした。**手元の状態を、手元のモデルが、その場で言語化する** ── on-device LLM の本領は、コード生成より観察にあるのかもしれません。次のイテレーションでもう少し深いところまで降りていきます。
+
+---
+
+(本記事のソース実装は [github.com/bash0C7/picoruby-wasm-ai-repl](https://github.com/bash0C7/picoruby-wasm-ai-repl) v2.3 タグにあります。)
