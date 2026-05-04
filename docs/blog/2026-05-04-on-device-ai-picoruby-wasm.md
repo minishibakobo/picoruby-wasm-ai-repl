@@ -219,3 +219,87 @@ heap dump、scene graph、変数値、実行履歴 ── これらはすべて 
 - **(3) WASM-level**: `Module.HEAPU8` から linear memory の生バイト列。**「raw byte dump を Nano は読めるか?」** という尖った実験 → 失敗してもブログとして成立
 
 このイテレーションでは MVP として (1) のみ実装します。(2)(3) は後続です。次の章では (1) の実装の中身を書きます。
+
+## 章 4: 実装 — Memory Inspector MVP
+
+### 何を観察するか
+
+MVP は (1) Application-level に絞り、その中でも `JS.global[:animatedObjects]` (three.js mesh の配列) の各要素から **type / color / position / scale** を取り出します。最小だけ。
+
+### 構造分離 — 純粋 Ruby と JS bridge
+
+PicoRuby:wasm 固有性はそのままに、**純粋 Ruby 部分は MRI でユニットテストする** という構造を取りました。
+
+- `web/inspector.rb` ── 純粋 Ruby の `Inspector` モジュール: 定数、JSON エンコーダ、color_to_hex、mesh_hash、initial_prompts。JS にアクセスしない。test-unit で MRI 上で単体テストする
+- `web/main.rb` ── `App.handle_inspect` で JS bridge ごし(`JS.global[:animatedObjects]`)に値を集めて、純粋 Ruby の Inspector に渡す。ブラウザ内でしか動かない、smoke で検証
+
+```ruby
+# web/inspector.rb (抜粋)
+module Inspector
+  EMPTY_MESSAGE = 'scene is empty — add an object first'
+
+  SYSTEM_PROMPT =
+    "ALWAYS describe the given scene snapshot in 2-3 plain English sentences.\n" +
+    "ALWAYS report the count of meshes first, then their colors, then notable positions or scales.\n" +
+    "ALWAYS write in plain English, no markdown, no code, no JSON in the output.\n" +
+    "ALWAYS treat empty input as a non-event and reply briefly."
+
+  def self.encode_json(value)
+    # nil/bool/Integer/Float/String/Array/Hash の再帰エンコーダ
+    # ...
+  end
+
+  def self.mesh_hash(type_str, color_int, px, py, pz, sx, sy, sz)
+    {
+      type: type_str,
+      color: color_to_hex(color_int),
+      position: [px, py, pz],
+      scale: [sx, sy, sz]
+    }
+  end
+end
+```
+
+system prompt は **全部肯定 imperative** で書きました。コード生成で得た教訓そのままです。
+
+### few-shot は 3 例
+
+input(JSON snapshot)→ output(英語 2-3 文)のペアを 3 例:
+
+1. 空: `[]` → "The scene is empty. Nothing has been added yet."
+2. 単一: `[{"type":"cube","color":"#ff3333",...}]` → "There is a single red cube at the origin..."
+3. 複数: `[ ... 3 cubes ... ]` → "Three cubes in red, green, and blue are arranged..."
+
+### データフロー
+
+```
+[Inspect Now ボタン] → window.run('App.handle_inspect')
+  ↓
+App.handle_inspect (PicoRuby)
+  ├─ JS.global[:LanguageModel].nil? なら UNAVAILABLE_MESSAGE 表示
+  ├─ collect_app_objects → animatedObjects 走査 → Array<Hash>
+  ├─ length == 0 なら EMPTY_MESSAGE 表示
+  ├─ Inspector.encode_json で JSON 文字列化
+  └─ inspect_stream(snapshot_json)
+        ├─ @@inspect_session を lazy create (初回のみ)
+        ├─ promptStreaming → reader.read.await ループ
+        └─ chunk を JS.global.appendInspect で inspect tab に append
+```
+
+ポイントは:
+
+- **inspect 専用 session** を `@@inspect_session` として持つ。コード生成用の `@@session` とは別。few-shot が違うので混ぜたら混乱が増える
+- session は **lazy create** で、初回 inspect 時のみ作る。session 作成は数百 ms かかる重い処理
+- Reset Scene で `@@inspect_session.destroy` も呼ぶ。残しておくと前の few-shot context が残って予期しない出力が出る
+
+### UI は console pane を tab 化
+
+既存の console (log 出力) ペインを tab 化し、`console` / `inspect` の 2 タブに切り替え可能にしました。`Inspect Now` ボタンを押すと自動的に inspect タブに切り替わります。`#inspect-pane:empty::before` の CSS で「Press Inspect Now to summarize the scene.」のプレースホルダを出しています。
+
+新規 DOM は tab 1 つだけで、既存 layout への影響を最小に抑えました。
+
+### 実装で躓いた点
+
+- `JS.global[:animatedObjects]` の length は `[:length].to_i` で取れるが、型は弱い JS。floor を取る前に `to_f` を経由するなど数値変換に気を使う
+- `mesh.material.color.getHex()` を Ruby 側から呼ぶ書き方が `color[:getHex].call.to_i` という JS bridge の作法
+- PicoRuby:wasm 固有制約: `String#rjust` が無いので、color hex の zero pad は `while length < 6 ... end` の手書きループで対応
