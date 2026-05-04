@@ -20,6 +20,7 @@ end
 
 class App
   @@session = nil
+  @@inspect_session = nil
 
   SYSTEM_PROMPT =
     "ALWAYS reply with PicoRuby code. The reply IS Ruby code, plain text, executable as-is.\n" +
@@ -147,5 +148,95 @@ class App
   rescue => e
     JS.global.log("AI error: " + e.message, "error")
     JS.global.setStatus("error", "error")
+  end
+
+  def self.collect_app_objects
+    arr = JS.global[:animatedObjects]
+    n = arr[:length].to_i
+    result = []
+    i = 0
+    while i < n
+      obj = arr[i]
+      type_str = "mesh"
+      geom = obj[:geometry]
+      if geom
+        type_id = geom[:type].to_s
+        if type_id == "BoxGeometry"
+          type_str = "cube"
+        elsif type_id == "SphereGeometry"
+          type_str = "sphere"
+        end
+      end
+      mat = obj[:material]
+      color_int = 0
+      if mat && mat[:color]
+        color_int = mat[:color][:getHex].call.to_i
+      end
+      pos = obj[:position]
+      scl = obj[:scale]
+      result.push(Inspector.mesh_hash(
+        type_str,
+        color_int,
+        pos[:x].to_f, pos[:y].to_f, pos[:z].to_f,
+        scl[:x].to_f, scl[:y].to_f, scl[:z].to_f
+      ))
+      i = i + 1
+    end
+    result
+  end
+
+  def self.handle_inspect
+    JS.global.clearInspect
+    if JS.global[:LanguageModel].nil?
+      JS.global.appendInspect(Inspector::UNAVAILABLE_MESSAGE)
+      JS.global.setStatus("error", "error")
+      return
+    end
+    snapshot = collect_app_objects
+    if snapshot.length == 0
+      JS.global.appendInspect(Inspector::EMPTY_MESSAGE)
+      JS.global.setStatus("ready", "ready")
+      return
+    end
+    snapshot_json = Inspector.encode_json(snapshot)
+    inspect_stream(snapshot_json)
+  rescue => e
+    JS.global.appendInspect("\n[inspector error: " + e.class.to_s + ": " + e.message + "]")
+    JS.global.setStatus("error", "error")
+  end
+
+  def self.inspect_stream(snapshot_json)
+    JS.global.setStatus("inspecting…", "busy")
+    JS.global[:_aiAborted] = false
+    if @@inspect_session.nil?
+      opts = JS::Bridge.to_js({
+        initialPrompts: Inspector.initial_prompts,
+        temperature: 0.4,
+        topK: 3,
+        expectedInputs: [{type: "text", languages: ["en"]}],
+        expectedOutputs: [{type: "text", languages: ["en"]}]
+      })
+      @@inspect_session = JS.global[:LanguageModel].create(opts).await
+    end
+    reader = @@inspect_session.promptStreaming(snapshot_json).getReader
+    aborted = false
+    loop do
+      if JS.global[:_aiAborted] == true
+        aborted = true
+        break
+      end
+      chunk = reader.read.await
+      break if chunk[:done] == true
+      v = chunk[:value]
+      if !v.nil?
+        JS.global.appendInspect(v)
+      end
+    end
+    reader.releaseLock
+    if aborted
+      JS.global.setStatus("aborted", "")
+    else
+      JS.global.setStatus("ready", "ready")
+    end
   end
 end
