@@ -74,39 +74,80 @@ rake server         # http://localhost:8000/
 
 ブラウザで `http://localhost:8000/` を開く。CDN 経由で three.js / PicoRuby.wasm が自動ロードされる。
 
-## アーキテクチャ
+## アーキテクチャ (v1: 5 レイヤー)
 
 ```
-┌────────────────────── Chrome ──────────────────────┐
-│                                                      │
-│  ┌─ HTML editor ─┐    ┌─── three.js scene ───┐    │
-│  │ # red cube    │    │   ┌──────────┐        │    │
-│  │ ▮             │    │   │  ☐ rotating  │        │    │
-│  └───────┬───────┘    │   └──────────┘        │    │
-│          │             └──────────▲────────────┘    │
-│          │ Cmd+Enter              │                 │
-│          ▼                        │                 │
-│  ┌──── PicoRuby.wasm ────┐        │                 │
-│  │  AIRepl module         │        │                 │
-│  │   ├─ ensure_session  ──┼──► LanguageModel        │
-│  │   │                   │     (Gemini Nano)        │
-│  │   ├─ promptStreaming  │     ◄── stream chunks    │
-│  │   ├─ insert_at_cursor │                          │
-│  │   └─ Sandbox#eval ────┼──► JS.global[:scene]──┐ │
-│  └────────────────────────┘                       │ │
-│                                                    │ │
-│       Generated Ruby:                              │ │
-│         JS.global[:THREE][:Mesh].new(...) ─────────┘ │
-│         JS.global[:scene].add(mesh)                  │
-└──────────────────────────────────────────────────────┘
+┌──────────── L4 Playground (web/ruby/playground.rb)
+│             デモ用デフォルト Lib (cube/sphere ヘルパー)
+├──────────── L3 AI Flow    (web/ruby/ai_flow.rb)
+│             system prompt + comment→completion パイプライン
+├──────────── L2 REPL       (web/ruby/repl.rb)
+│             Editor / Runner / Output / Persistence / Observer
+│             ※ L1 ChromeAI への参照ゼロ (mrbgem 化候補境界の証拠)
+├──────────── L1 ChromeAI   (web/ruby/chrome_ai.rb)
+│             LanguageModel / Translator / Summarizer + BaseSession
+│             JS.global の AI API に触れるのはこのレイヤーだけ
+├──────────── L0 JS bridge  (web/js/*.js)
+│             three-setup / bridge / keys / picoruby-loader
+└──────────── boot.rb       (web/ruby/boot.rb)
+              DOM ハンドラ wiring + Playground.install + status flip
 ```
 
-JavaScript は **3つのスクリプトのみ**:
-1. three.js セットアップ（scene / camera / renderer / animation loop）
-2. ブリッジヘルパー（`aireplInsert`, `aireplResetScene`）
-3. PicoRuby.wasm ローダー
+各 Ruby ファイルは `<script type="text/picoruby" src="...">` として宣言され、`web/js/picoruby-loader.js` がまとめて fetch して `class Object` ラップで 1 task として PicoRuby に注入する。
 
-アプリ全ロジック・UI ハンドリング・AI 連携・コード eval は全部 PicoRuby 上の Ruby で動く。
+## ChromeAI module
+
+L1 で 3 つの API を Ruby らしいシンクロ呼び出しに揃える:
+
+```ruby
+# LanguageModel (Prompt API)
+session = ChromeAI::LanguageModel.create
+puts session.prompt("Hello").to_s
+
+session.prompt_streaming("Count to 3.") do |chunk|
+  print chunk
+end
+session.destroy
+
+# Translator (ja -> en)
+t = ChromeAI::Translator.create(sourceLanguage: "ja", targetLanguage: "en")
+puts t.translate("こんにちは")
+t.destroy
+
+# Summarizer (key-points, short)
+s = ChromeAI::Summarizer.create(type: "key-points", length: "short")
+puts s.summarize(long_text)
+s.destroy
+```
+
+`ChromeAI::BaseSession` が共通の `initialize(@js)` / `destroy` を提供。各サブクラスは API 固有のメソッド (`prompt` / `translate` / `summarize`) を定義する。
+
+## テスト
+
+### ユニットテスト (TestKit)
+
+`web/test_kit/` に self-built の最小テストフレームワーク。`http://localhost:8000/test/` でブラウザ実行。
+
+```
+SmokeTest: pass=6 fail=0 error=0
+ChromeAILanguageModelTest: pass=3 fail=0 error=0
+ChromeAITranslatorTest: pass=3 fail=0 error=0
+ChromeAISummarizerTest: pass=3 fail=0 error=0
+ReplPersistenceTest: pass=4 fail=0 error=0
+TOTAL: pass=19 fail=0 error=0
+```
+
+### スモーク (`web/smoke/`)
+
+| ファイル | 内容 |
+|--|--|
+| `01-language-model.rb` | LanguageModel sync prompt + streaming |
+| `02-translator.rb` | Translator ja→en round-trip |
+| `03-summarizer.rb` | Summarizer key-points |
+| `04-three-demo.rb` | Lib.cube/sphere visual + animatedObjects 数 |
+| `05-save-load.rb` | Repl::Persistence format/parse 対称性 |
+
+実行プロトコルは [`docs/integration-test-protocol.md`](docs/integration-test-protocol.md) を参照。Claude Code から chrome-devtools-mcp で自動実行できる。
 
 ## 仕組みのキモ
 
@@ -168,18 +209,40 @@ window.aireplRunInMain = function(textarea) {
 - AbortController で `Esc` キャンセルしても picoruby-wasm の await 機構が AbortError を綺麗に伝搬せえへん場合がある
 - Origin Trial 不要のローカル実験向け
 
-## ファイル構成
+## ファイル構成 (v1)
 
 ```
 picoruby-wasm-ai-repl/
 ├── README.md
 ├── LICENSE                 # MIT
 ├── Rakefile                # rake server
-├── web/
-│   ├── index.html          # HTML + three.js + インライン Ruby
-│   ├── style.css
-│   └── server.rb           # WEBrick dev server
-└── docs/                   # （拡張用）
+├── docs/
+│   ├── boundary-notes.md           # 実装で見つけた境界・upstream issue 候補
+│   ├── integration-test-protocol.md # chrome-devtools-mcp で smoke を回す手順
+│   └── superpowers/                # 設計仕様 (specs/) と実装プラン (plans/)
+└── web/
+    ├── index.html          # ローダーのみのスリムシェル
+    ├── style.css
+    ├── server.rb           # WEBrick dev server
+    ├── js/
+    │   ├── three-setup.js          # L0: three.js scene / animation loop
+    │   ├── bridge.js               # L0: JS↔Ruby ブリッジ + DOM helper
+    │   ├── keys.js                 # L0: キャプチャフェーズ key handler
+    │   └── picoruby-loader.js      # L0: PicoRuby.wasm ローダー
+    ├── ruby/
+    │   ├── chrome_ai.rb            # L1: ChromeAI bindings
+    │   ├── repl.rb                 # L2: REPL framework (L1 非依存)
+    │   ├── ai_flow.rb              # L3: AI Flow
+    │   ├── playground.rb           # L4: 既定の Lib (cube/sphere)
+    │   └── boot.rb                 # entry: DOM wiring + ready 表示
+    ├── test/
+    │   └── index.html              # TestKit ブラウザ runner
+    ├── test_kit/                   # 自前のミニ test framework
+    │   ├── test_kit.rb
+    │   ├── test_kit_test.rb
+    │   ├── chrome_ai_test.rb
+    │   └── repl_test.rb
+    └── smoke/                      # 5 smoke スクリプト (01..05)
 ```
 
 ## デモアイデア
