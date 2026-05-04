@@ -1,6 +1,11 @@
 module Inspector
   EMPTY_MESSAGE = 'scene is empty — add an object first'
   UNAVAILABLE_MESSAGE = 'inspector unavailable — enable chrome://flags/#prompt-api-for-gemini-nano and reload'
+  SYSTEM_PROMPT =
+    "ALWAYS describe the given scene snapshot in 2-3 plain English sentences.\n" +
+    "ALWAYS report the count of meshes first, then their colors, then notable positions or scales.\n" +
+    "ALWAYS write in plain English, no markdown, no code, no JSON in the output.\n" +
+    "ALWAYS treat empty input as a non-event and reply briefly."
 
   def self.encode_json(value)
     if value.nil?
