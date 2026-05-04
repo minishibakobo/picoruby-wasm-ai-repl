@@ -92,29 +92,28 @@ body {
 #editor:focus { background: #10101e; }
 
 #right {
-  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: #0d0d1a;
+  min-height: 0;
 }
 
 #canvas {
-  flex: 1;
+  flex: 1 1 0;
   width: 100%;
-  height: 100%;
   display: block;
+  min-height: 120px;
 }
 
 #bottom {
-  position: absolute;
-  bottom: 0; left: 0; right: 0;
-  max-height: 220px;
+  flex: 0 1 55%;
+  min-height: 200px;
   display: flex;
   flex-direction: column;
-  background: rgba(13, 13, 26, 0.92);
+  background: #0e0e18;
   border-top: 1px solid #2a2a4a;
-  backdrop-filter: blur(4px);
+  overflow: hidden;
 }
 
 #tabs {
@@ -141,13 +140,14 @@ body {
 
 .tab-pane {
   display: none;
-  max-height: 200px;
+  flex: 1 1 auto;
   overflow-y: auto;
   font-size: 12px;
   line-height: 1.5;
+  min-height: 0;
 }
-.tab-pane.active { display: block; }
-#output { padding: 8px 12px; }
+.tab-pane.active { display: flex; flex-direction: column; }
+#output { padding: 8px 12px; flex: 1 1 auto; overflow-y: auto; }
 
 #inspect-form {
   display: flex;
@@ -219,6 +219,9 @@ body {
 #inspect-output {
   padding: 8px 12px;
   border-bottom: 1px solid #2a2a4a;
+  flex: 0 0 auto;
+  max-height: 35%;
+  overflow-y: auto;
 }
 #inspect-output:empty {
   border-bottom: none;
@@ -236,10 +239,11 @@ body {
   line-height: 1.45;
   color: #98c8d8;
   white-space: pre;
-  overflow-x: auto;
-  max-height: 200px;
+  overflow: auto;
+  flex: 1 1 auto;
   margin: 0;
-  background: #0e0e18;
+  background: #0a0a14;
+  min-height: 0;
 }
 #inspect-dump:empty { display: none; }
 
