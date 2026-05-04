@@ -12,17 +12,24 @@ module ChromeAI
     JS::Bridge.to_js(hash)
   end
 
+  class BaseSession
+    def initialize(js_session)
+      @js = js_session
+    end
+
+    def destroy
+      @js.destroy if @js && @js.respond_to?(:destroy)
+      @js = nil
+    end
+  end
+
   class LanguageModel
     def self.create(options = nil)
       js_session = JS.global[:LanguageModel].create(*[ChromeAI.to_js_options(options)].compact).await
       Session.new(js_session)
     end
 
-    class Session
-      def initialize(js_session)
-        @js = js_session
-      end
-
+    class Session < BaseSession
       def prompt(text)
         @js.prompt(text.to_s).await.to_s
       end
@@ -32,15 +39,9 @@ module ChromeAI
         loop do
           chunk = reader.read.await
           break if chunk[:done] == true
-          value = chunk[:value]
-          yield value if block_given?
+          yield chunk[:value] if block_given?
         end
         nil
-      end
-
-      def destroy
-        @js.destroy if @js.respond_to?(:destroy)
-        @js = nil
       end
     end
   end
@@ -52,18 +53,9 @@ module ChromeAI
       Session.new(js_session)
     end
 
-    class Session
-      def initialize(js_session)
-        @js = js_session
-      end
-
+    class Session < BaseSession
       def translate(text)
         @js.translate(text.to_s).await.to_s
-      end
-
-      def destroy
-        @js.destroy if @js.respond_to?(:destroy)
-        @js = nil
       end
     end
   end
@@ -77,22 +69,13 @@ module ChromeAI
       Session.new(js_session)
     end
 
-    class Session
-      def initialize(js_session)
-        @js = js_session
-      end
-
+    class Session < BaseSession
       def summarize(text, options = nil)
         if options
           @js.summarize(text.to_s, ChromeAI.to_js_options(options)).await.to_s
         else
           @js.summarize(text.to_s).await.to_s
         end
-      end
-
-      def destroy
-        @js.destroy if @js.respond_to?(:destroy)
-        @js = nil
       end
     end
   end

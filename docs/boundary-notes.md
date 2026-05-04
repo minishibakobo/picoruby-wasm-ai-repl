@@ -55,3 +55,6 @@ Playground 修正の過程で playground.rb の `<<~RUBY ... RUBY` と string co
 
 ### 2026-05-04 — L2 (Repl) は L1 非依存を達成 — design-validated
 `grep "ChromeAI|LanguageModel|AIFlow" web/ruby/repl.rb` で実コード行ヒット 0 (コメントのみ)。Repl モジュールは DOM + JS bridge 呼び出しだけで成立しており、AI 認識を持ってない。レイヤード設計の第一段階の証跡。L1 (ChromeAI) を将来 mrbgem へ抽出するときに L2 とは絡まない可能性がここで担保された。
+
+### 2026-05-04 — Rule of 3 — ChromeAI::BaseSession 抽出 — gem-candidate
+LanguageModel / Translator / Summarizer の各 Session クラスで `initialize(js_session)` と `destroy` が完全重複してたので `ChromeAI::BaseSession` に昇格。`.create` クラスメソッドは API 固有のオプション扱いが違うので残す。これは将来 mrbgem 化のときに切り出す共通基盤の最小単位。
