@@ -304,6 +304,64 @@ App.handle_inspect (PicoRuby)
 - `mesh.material.color.getHex()` を Ruby 側から呼ぶ書き方が `color[:getHex].call.to_i` という JS bridge の作法
 - PicoRuby:wasm 固有制約: `String#rjust` が無いので、color hex の zero pad は `while length < 6 ... end` の手書きループで対応
 
+### おまけ: AI に bug を発見させる
+
+最初に通しで動かしたとき、3 つの mesh の色が **全部 "black"** で要約されていました。明らかにおかしい — Lib.cube に渡してた色は赤・緑・青やのに。
+
+調べたら原因は `collect_app_objects` の中の JS bridge 呼び出し。最初は plan に従って:
+
+```ruby
+color_int = mat[:color][:getHex].call.to_i
+```
+
+と書いていましたが、これが返すのは常に 0 でした。picoruby JS bridge の慣習では、`obj[:method_name]` で関数オブジェクトを取り出して `.call` で呼ぶのではなく、**直接 method-style に呼ぶ**のが正しい:
+
+```ruby
+color_int = mat[:color].getHex.to_i
+```
+
+これに直したら、AI の出力は「red」「red, green, blue」と正しい色を語り出しました。
+
+おもしろいのは、**bug が AI の挙動として表面化した** 点です。AI 自体は何も間違ってなくて、`#000000` を投げたら "black" と返すのは正解。でも開発者から見ると「色がおかしい」がきっかけで JS bridge の bug に気付ける。 **AI を debug の "嘘発見器" として使う** という副次的な利用パターンが浮かび上がりました。
+
+## 章 5: 評価 — 何が見えて、何が見えなかったか
+
+仮説 (a)(d)(e) を MVP の挙動で評価します。色の bug を fix した後の出力ベースで判定します。
+
+### 評価 1: 観察+言語化仮説 (a) は当たったか
+
+**当たりです。** few-shot 3 例で、3 つの異なる scene 状態に対して妥当な英語 2-3 文が出ました。実際の出力(verbatim):
+
+- 空 scene → `scene is empty — add an object first`
+- 単一 cube (`Lib.cube(0xff3333)`) → `There is one cube that is red and located at the origin. It has a default size.`
+- 三色 mesh (`Lib.cube(0xff0000); Lib.sphere(0x00ff00); Lib.cube(0x0000ff)`) → `There are three shapes: a red cube, a green sphere, and a blue cube, all centered at the origin. They all have a default scale.`
+
+特筆すべきは、コード生成で見られた hallucination(存在しない API、markdown フェンス、Python 混入)は inspect モードでは観測されませんでした。few-shot を「JSON in / English out」の構造に閉じたこと、temperature を 0.4 に少し緩めたこと(コード生成は 0.2)、出力の "正解" が一意でないことが効いています。
+
+3 つ目の出力は、object の数(3)、形状の種類(cube, sphere, cube)、色(red, green, blue)、位置("all centered at the origin")、スケール("default scale")がすべて正確。Nano は 3 mesh の構造化データを過不足なく英語に転写しました。コード生成では「3 つの cube を rainbow に並べる」を `[0xff0000, 0x00ff00, 0x0000ff].each_with_index do |c, i|; m = Lib.cube(c); m[:position].set(i*1.5-1.5, 0, 0); end` という擬似コードで再現させていたのと比べて、はるかに堅実な働きをしています。
+
+### 評価 2: on-device 価値仮説 (d) は当たったか
+
+**当たりです。** scene の中身は手元の DOM 上のオブジェクト群で、「クラウドに送って何かを得る」必要が一切ない情報です。 全部ローカルで完結する構造は気持ちが良い。 そしてレスポンスは数百 ms で、ストリームで chunk が降ってくる体感はクラウド API より明らかに速い感じがします。
+
+### 評価 3: PicoRuby:wasm 固有性仮説 (e) は触れたか
+
+**触れていません。** MVP は Application-level に絞ったため、観察対象は「Three.js mesh の配列」── これは Nano が当然知っている標準的な世界です。仮説 (e) は本丸である runtime-level / wasm-level に踏み込まないと検証できません。次のイテレーションの宿題です。
+
+### MVP の限界
+
+- **数の精度**: 3 個を「three」と正しく言えますが、20 個並べたら? 100 個? Nano が数を正確に保てる上限は未測定
+- **空間関係の解像度**: 「centered at the origin」のような表現は出るが、より複雑な配置(同心円、grid)を出せるかは試していない
+- **色の細やかさ**: `#ff3333` を「red」と簡略化してしまう。微妙な色違いを区別する必要がある場合、Nano の語彙では足りないかも
+- **多言語**: `expectedOutputs: [{type: 'text', languages: ['en']}]` で英語に絞っています。日本語要約は未対応(Nano は多言語対応だが構成変更が要る)
+- **観察パイプラインの正しさが結果を左右する**: 上で書いた色 bug のように、AI の出力品質は **AI に渡すデータの質次第**。 観察+言語化を実装するときは、観察フェーズの正しさの検証が必須
+
+### 何が分かったか
+
+仮説 (a)(d) は MVP の範囲では十分支持されました。Nano にコード生成を任せるのは無理筋でも、scene を観察して言語化させるのはちゃんと使える。**「AI に何を書かせるか」より「AI に何を読ませるか」のほうが、small model の用途として現実的に大きい** ── これが最大の学びです。
+
+加えて副次的に、**AI を debug ツールとして使う** という発想を得ました。observation pipeline が壊れていたら AI の発話がおかしくなる、それで気づける ── テスト不能な領域(JS bridge やリモート API の挙動)で、AI の出力が integration test の代わりになる、という非典型な使い方です。
+
 ## 章 6: 次の山
 
 MVP が動いた今、3 つの方向があります。
