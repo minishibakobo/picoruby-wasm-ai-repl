@@ -1,11 +1,17 @@
+# Inspector module — pure-Ruby helpers for the v2.3 memory inspector.
+# Constants and class methods used by App.handle_inspect to build prompts,
+# serialize scene snapshots, and report status messages. JS-free; runs under
+# both PicoRuby:wasm (in browser) and MRI (under test-unit for unit tests).
 module Inspector
   EMPTY_MESSAGE = 'scene is empty — add an object first'
   UNAVAILABLE_MESSAGE = 'inspector unavailable — enable chrome://flags/#prompt-api-for-gemini-nano and reload'
+
   SYSTEM_PROMPT =
     "ALWAYS describe the given scene snapshot in 2-3 plain English sentences.\n" +
     "ALWAYS report the count of meshes first, then their colors, then notable positions or scales.\n" +
     "ALWAYS write in plain English, no markdown, no code, no JSON in the output.\n" +
     "ALWAYS treat empty input as a non-event and reply briefly."
+
   FEW_SHOT = [
     { role: 'user', content: '[]' },
     { role: 'assistant', content: 'The scene is empty. Nothing has been added yet.' },
@@ -17,10 +23,25 @@ module Inspector
 
   def self.initial_prompts
     result = [{ role: 'system', content: SYSTEM_PROMPT }]
-    FEW_SHOT.each do |entry|
-      result.push(entry)
-    end
+    FEW_SHOT.each { |entry| result.push(entry) }
     result
+  end
+
+  def self.color_to_hex(int_value)
+    hex = int_value.to_s(16)
+    while hex.length < 6
+      hex = '0' + hex
+    end
+    '#' + hex
+  end
+
+  def self.mesh_hash(type_str, color_int, px, py, pz, sx, sy, sz)
+    {
+      type: type_str,
+      color: color_to_hex(color_int),
+      position: [px, py, pz],
+      scale: [sx, sy, sz]
+    }
   end
 
   def self.encode_json(value)
@@ -43,22 +64,5 @@ module Inspector
     else
       raise ArgumentError, 'unsupported type: ' + value.class.to_s
     end
-  end
-
-  def self.color_to_hex(int_value)
-    hex = int_value.to_s(16)
-    while hex.length < 6
-      hex = '0' + hex
-    end
-    '#' + hex
-  end
-
-  def self.mesh_hash(type_str, color_int, px, py, pz, sx, sy, sz)
-    {
-      type: type_str,
-      color: color_to_hex(color_int),
-      position: [px, py, pz],
-      scale: [sx, sy, sz]
-    }
   end
 end
