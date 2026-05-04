@@ -11,6 +11,9 @@ module Inspector
       'false'
     elsif value.is_a?(Integer) || value.is_a?(Float)
       value.to_s
+    elsif value.is_a?(String)
+      escaped = value.gsub('\\', '\\\\\\\\').gsub('"', '\\"')
+      '"' + escaped + '"'
     else
       raise ArgumentError, 'unsupported type: ' + value.class.to_s
     end
