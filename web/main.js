@@ -51,47 +51,12 @@ tick();
 window.THREE = THREE;
 window.scene = scene;
 window.animatedObjects = animatedObjects;
+window._aiAborted = false;
 
-function clearChildren(el) {
-  while (el.firstChild) el.removeChild(el.firstChild);
-}
-
-window.run = function(code) {
-  if (!window.picorubyModule || !window.picorubyModule.ccall) {
-    log('picoruby not ready', 'error');
-    return -1;
-  }
-  const cleaned = code
-    .split('\n')
-    .filter(line => !line.trim().match(/^```/))
-    .join('\n');
-  const wrapped =
-    "class Object\n" +
-    "  begin\n" +
-    cleaned + "\n" +
-    "  rescue => __e\n" +
-    "    JS.global[:_lastError] = __e.class.to_s + ': ' + __e.message\n" +
-    "  end\n" +
-    "end\n";
-  window._lastError = null;
-  const taskId = window.picorubyModule.ccall(
-    'picorb_create_task', 'number', ['string'], [wrapped]
-  );
-  setTimeout(() => {
-    if (window._lastError) {
-      log('Error: ' + window._lastError, 'error');
-      window._lastError = null;
-    }
-  }, 200);
-  return taskId;
-};
-window._lastError = null;
-
-window.insertAt = function(ta, text) {
-  const start = ta.selectionStart;
-  const val = ta.value;
-  ta.value = val.slice(0, start) + text + val.slice(start);
-  ta.selectionStart = ta.selectionEnd = start + text.length;
+window.setStatus = function(text, cls) {
+  const s = document.getElementById('status');
+  s.textContent = text;
+  s.className = cls || '';
 };
 
 window.log = function(text, kind) {
@@ -102,7 +67,13 @@ window.log = function(text, kind) {
   out.appendChild(div);
   out.scrollTop = out.scrollHeight;
 };
-const log = window.log;
+
+window.insertAt = function(ta, text) {
+  const start = ta.selectionStart;
+  const val = ta.value;
+  ta.value = val.slice(0, start) + text + val.slice(start);
+  ta.selectionStart = ta.selectionEnd = start + text.length;
+};
 
 window.resetScene = function() {
   while (animatedObjects.length) {
@@ -114,129 +85,58 @@ window.resetScene = function() {
       else obj.material.dispose();
     }
   }
-  clearChildren(document.getElementById('output'));
+  const out = document.getElementById('output');
+  while (out.firstChild) out.removeChild(out.firstChild);
 };
 
-function isCommentOnly(text) {
-  const lines = text.split('\n');
-  let hasContent = false;
-  for (let i = 0; i < lines.length; i++) {
-    const t = lines[i].trim();
-    if (t.length === 0) continue;
-    if (t.charAt(0) !== '#') return false;
-    hasContent = true;
+function buildWrap(code, autoStatusReady) {
+  const cleaned = code.split('\n').filter(l => !l.trim().match(/^```/)).join('\n');
+  return "class Object\n" +
+    "  begin\n" +
+    cleaned + "\n" +
+    (autoStatusReady ? "    JS.global.setStatus('ready', 'ready')\n" : '') +
+    "  rescue => __e\n" +
+    "    JS.global.log(__e.class.to_s + ': ' + __e.message, 'error')\n" +
+    "    JS.global.setStatus('error', 'error')\n" +
+    "  end\n" +
+    "end\n";
+}
+
+window.run = function(code) {
+  if (!window.picorubyModule || !window.picorubyModule.ccall) {
+    window.log('picoruby not ready', 'error');
+    return -1;
   }
-  return hasContent;
-}
+  return window.picorubyModule.ccall(
+    'picorb_create_task', 'number', ['string'], [buildWrap(code, false)]
+  );
+};
 
-const SYSTEM_PROMPT =
-  "You write PicoRuby (mruby) code for three.js. Output ONLY Ruby code. No markdown, no prose, no code fences.\n" +
-  "The VM is persistent: classes defined in one run survive to the next.\n" +
-  "Each run is wrapped in `class Object; ...; end` automatically.\n" +
-  "\n" +
-  "Available helpers (already defined in Lib):\n" +
-  "  Lib.cube(color_hex_int)    # returns mesh, adds to scene, auto-rotates\n" +
-  "  Lib.sphere(color_hex_int)  # same but sphere\n" +
-  "\n" +
-  "Or raw three.js:\n" +
-  "  T = JS.global[:THREE]\n" +
-  "  S = JS.global[:scene]\n" +
-  "  A = JS.global[:animatedObjects]   # push here for auto-rotation\n" +
-  "\n" +
-  "Color values: integer hex literals only, e.g. 0xff3333.\n" +
-  "Identifiers: ASCII only.\n" +
-  "\n" +
-  "FORBIDDEN (causes runtime errors in PicoRuby:wasm):\n" +
-  "  defined?  Hash#fetch  String#reverse  String#rjust\n" +
-  "  inline rescue  proc  lambda  ->  Math::PI\n" +
-  "  String#gsub with Regexp  module_function  Array#none?\n" +
-  "\n" +
-  "Output ONLY the Ruby code, starting from the first line.";
-
-let abortController = null;
-let languageModelSession = null;
-
-function setStatus(text, cls) {
-  const s = document.getElementById('status');
-  s.textContent = text;
-  s.className = cls || '';
-}
-
-async function runWithAI(commentText, textarea) {
-  setStatus('generating…', 'busy');
-  abortController = new AbortController();
-  const signal = abortController.signal;
-
-  try {
-    if (!languageModelSession) {
-      languageModelSession = await window.LanguageModel.create({
-        systemPrompt: SYSTEM_PROMPT
-      });
+window.scheduleRun = function(code) {
+  setTimeout(() => {
+    if (!window.picorubyModule || !window.picorubyModule.ccall) {
+      window.log('picoruby not ready', 'error');
+      return;
     }
-
-    const stream = languageModelSession.promptStreaming(commentText);
-    const reader = stream.getReader();
-
-    textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
-    if (textarea.value.length > 0 && !textarea.value.endsWith('\n')) {
-      window.insertAt(textarea, '\n');
-    }
-
-    let done = false;
-    while (!done) {
-      if (signal.aborted) break;
-      const { value, done: readerDone } = await reader.read();
-      done = readerDone;
-      if (value) window.insertAt(textarea, value);
-    }
-    reader.releaseLock();
-
-    if (!signal.aborted) {
-      setStatus('running…', 'busy');
-      window.run(textarea.value);
-      setStatus('ready', 'ready');
-    } else {
-      setStatus('aborted', '');
-    }
-  } catch (err) {
-    if (err && err.name === 'AbortError') {
-      setStatus('aborted', '');
-    } else {
-      log('AI error: ' + (err && err.message ? err.message : err), 'error');
-      setStatus('error', 'error');
-    }
-  } finally {
-    abortController = null;
-  }
-}
+    window.picorubyModule.ccall(
+      'picorb_create_task', 'number', ['string'], [buildWrap(code, true)]
+    );
+  }, 0);
+};
 
 document.addEventListener('DOMContentLoaded', () => {
   const editor = document.getElementById('editor');
-
   editor.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.shiftKey && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
+      window.run('App.handle_run');
+    } else if (e.key === 'Escape') {
+      window._aiAborted = true;
     }
   }, true);
 
-  editor.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.shiftKey && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      const text = editor.value;
-      if (isCommentOnly(text)) {
-        runWithAI(text, editor);
-      } else if (text.trim().length > 0) {
-        setStatus('running…', 'busy');
-        window.run(text);
-        setStatus('ready', 'ready');
-      }
-    } else if (e.key === 'Escape') {
-      if (abortController) abortController.abort();
-    }
-  });
-
   document.getElementById('btn-reset').addEventListener('click', () => {
-    window.resetScene();
+    window.run('App.reset');
   });
 });
 
@@ -252,7 +152,6 @@ async function bootPicoRuby() {
       sources.push(tag.textContent || '');
     }
   }
-
   if (sources.length > 0) {
     const program = "class Object\n" + sources.join("\n") + "\nend\n";
     const rubyScript = document.createElement('script');
@@ -260,7 +159,6 @@ async function bootPicoRuby() {
     rubyScript.textContent = program;
     document.body.appendChild(rubyScript);
   }
-
   await new Promise((resolve, reject) => {
     const loaderScript = document.createElement('script');
     loaderScript.src = 'https://cdn.jsdelivr.net/npm/@picoruby/wasm-wasi@latest/dist/init.iife.js';
@@ -268,20 +166,25 @@ async function bootPicoRuby() {
     loaderScript.onerror = () => reject(new Error('Failed to load PicoRuby IIFE'));
     document.body.appendChild(loaderScript);
   });
-
-  await new Promise((resolve) => {
+  await new Promise((resolve, reject) => {
+    let elapsed = 0;
     const interval = setInterval(() => {
       if (window.picorubyModule && window.picorubyModule.ccall) {
         clearInterval(interval);
         resolve();
+        return;
+      }
+      elapsed += 100;
+      if (elapsed >= 30000) {
+        clearInterval(interval);
+        reject(new Error('PicoRuby load timeout (30s)'));
       }
     }, 100);
   });
-
-  setStatus('ready', 'ready');
+  window.run('App.boot');
 }
 
 bootPicoRuby().catch(err => {
-  setStatus('load error', 'error');
-  log('Boot error: ' + err.message, 'error');
+  window.setStatus('load error', 'error');
+  window.log('Boot error: ' + err.message, 'error');
 });

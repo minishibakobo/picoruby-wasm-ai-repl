@@ -4,7 +4,7 @@
 
 require 'webrick'
 
-port = (ARGV[0] || ENV['PORT'] || 8000).to_i
+port = (ENV['PORT'] || ARGV[0] || 8000).to_i
 root = File.expand_path(File.dirname(__FILE__))
 
 WEBrick::HTTPUtils::DefaultMimeTypes['wasm'] = 'application/wasm'

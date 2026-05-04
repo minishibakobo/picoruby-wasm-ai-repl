@@ -1,247 +1,215 @@
 # picoruby-wasm-ai-repl v2 — Simplification Design
 
-**Goal:** Drastically simplify v1 (~25 files, 5-layer architecture) into a 2-file web layer where JS owns AI streaming and Ruby owns helpers.
+**Goal:** Drastically simplify v1 (~25 files, 5-layer architecture) into a 2-file web layer where PicoRuby:wasm owns orchestration logic and JS is a thin shim for three.js + DOM + IIFE bootstrap.
 
-**Architecture:** `web/main.js` does three.js + LanguageModel streaming + key handling + PicoRuby loader. `web/main.rb` defines `class Lib` (cube/sphere) only. No layer naming, no test framework, no smokes, no Translator/Summarizer/Persistence/Observer.
+**Architecture:** `web/main.rb` defines `class Lib` (cube/sphere) and `class App` (boot, key dispatch handlers, AI streaming, comment detection, session lifecycle, status updates). `web/main.js` owns three.js scene + animation loop + IIFE picoruby loader + a small DOM-helper surface (`window.setStatus`, `window.log`, `window.insertAt`, `window.resetScene`, `window.run`, `window.scheduleRun`).
 
 **Tech Stack:** Three.js 0.166.1 (CDN ESM via importmap), `@picoruby/wasm-wasi` IIFE loader (CDN), Chrome built-in `window.LanguageModel` (Prompt API / Gemini Nano), WEBrick dev server.
 
 ---
 
-## Why this simplification
+## Why this design
 
-v1 layered into L0..L4 (4 JS files + 5 Ruby files) plus TestKit + 5 smokes + 2 docs. Most of that served no demo function. Critically, v1 ran the AI streaming loop inside a Ruby task, then tried to fire `picorb_create_task` from inside that running task to execute the generated code. PicoRuby:wasm silently drops nested-task calls (boundary-notes finding). v1 worked around this with a `JS.global.aireplRunString` rerouting hack.
+v1 (5-layer Ruby + 4-file JS + TestKit + 5 smokes) was over-engineered. The first v2 cut moved AI orchestration entirely into JS because v1's Ruby-orchestrated path hit the **nested-`picorb_create_task`** problem: synchronous calls to `picorb_create_task` from inside a running Ruby task silently never execute (boundary-notes finding).
 
-v2 collapses this: AI streaming lives in JS. After the stream completes, JS calls `window.run(textarea.value)` directly. `picorb_create_task` is never called from inside a Ruby task. The whole class of problems disappears.
+This v2 design takes the project name seriously ("picoruby-wasm-ai-repl") and pushes orchestration back into Ruby, while breaking the nested-task constraint with a `setTimeout(0)` escape hatch (`window.scheduleRun`):
+
+1. JS key handler → `picorb_create_task("App.handle_run")` → T1
+2. T1 Ruby `App.handle_run` runs (AI streaming, status updates, etc.)
+3. T1 Ruby calls `JS.global.scheduleRun(textarea_value)`, which queues a `setTimeout(0)` callback that will fire `picorb_create_task` for the user code from JS event-loop context (no longer "inside" T1)
+4. T1 returns
+5. JS event loop ticks the setTimeout callback → T2 created → user code executes
+
+This keeps Ruby in charge of business logic while JS owns only the unavoidable parts (three.js setup, DOM manipulation, picoruby ABI, escape-hatch for nested scheduling).
 
 ---
 
 ## File Map
 
 ### Create
-- `web/main.js` — three.js scene + LanguageModel streaming + key handlers + picoruby loader (single ES module)
-- `web/main.rb` — `class Lib { def self.cube; def self.sphere }` only
+- `web/main.js` — three.js scene + animation loop + DOM helpers + `window.run` / `window.scheduleRun` ABI + key handler shim + IIFE picoruby loader
+- `web/main.rb` — `class Lib { cube, sphere }` and `class App { boot, handle_run, reset, comment_only?, stream_then_schedule, SYSTEM_PROMPT }`
 
 ### Rewrite
 - `web/index.html` — slim shell with importmap, editor textarea, canvas, output div, Reset button, status indicator
 - `web/style.css` — minimal dark layout
 - `README.md` — demo description, requirements, key bindings, two-box architecture, PicoRuby:wasm constraints summary
 
-### Keep as-is
-- `web/server.rb`, `Rakefile`, `.gitignore`, `LICENSE`
+### Keep / Fix
+- `web/server.rb` — port resolution: prefer `ENV['PORT']` over `ARGV[0]` so `rake server[PORT]` works when ARGV is mangled by rake
+- `Rakefile`, `.gitignore`, `LICENSE`
 
 ### Delete
-- `web/js/` (entire dir)
-- `web/ruby/` (entire dir)
-- `web/test/`, `web/test_kit/`, `web/smoke/` (entire dirs)
-- `docs/boundary-notes.md`
-- `docs/integration-test-protocol.md`
+- `web/js/`, `web/ruby/`, `web/test/`, `web/test_kit/`, `web/smoke/` (entire dirs)
+- `docs/boundary-notes.md`, `docs/integration-test-protocol.md`
 - `docs/superpowers/plans/2026-05-04-picoruby-wasm-ai-repl-v1.md`
 - `docs/superpowers/specs/2026-05-04-picoruby-wasm-ai-repl-v1-design.md`
 
-History is preserved by tag `v1`.
+History preserved by tag `v1`.
 
 ---
 
-## Constraints carried forward (from v1 boundary-notes)
+## JS surface (intentionally minimal)
 
-The following PicoRuby:wasm constraints govern both the `class Lib` source and any AI-generated code:
-
-- No `lambda` / `->` / `proc`. Use `def self.x`.
-- `module_function` does not expose class methods. Use `def self.x`.
-- `Array#none?` absent. Use `!array.any?`.
-- `Class#name` unstable. Use `.to_s`.
-- `String#gsub` rejects Regexp argument. Chain string-pattern gsubs.
-- No `defined?`, `Hash#fetch`, `String#reverse`, `String#rjust`, inline `rescue`.
-- `<<~` heredoc behavior uncertain. Use string concatenation.
-- `picorb_create_task` from inside a running Ruby task silently never executes — design constraint that drives the JS-orchestration choice.
-- `class Object\n...\nend` wrap is required around any code injected via `picorb_create_task`. Top-level class definitions otherwise disappear when tasks complete.
-- ABI: `Module.ccall('picorb_create_task', 'number', ['string'], [wrapped])`.
-- IIFE loader: `https://cdn.jsdelivr.net/npm/@picoruby/wasm-wasi@latest/dist/init.iife.js`. After load, it executes any `<script type="text/ruby">` in the DOM. Custom `<script type="text/picoruby">` is collected by `main.js` instead.
-
-These will be summarized as a "Known limitations" table in README.md.
-
----
-
-## main.js structure (six numbered sections)
-
-1. Three.js scene, camera, renderer, lights, GridHelper, animation loop using `animatedObjects` array. Exposes `window.scene`, `window.THREE`, `window.animatedObjects` for Ruby access.
-2. `window.run(code)`, `window.insertAt(ta, text)`, `window.log(text, kind)`, `window.resetScene()` — the JS surface called from Ruby and from this file.
-3. `isCommentOnly(text)` — split by `\n`, return true if every non-blank line starts with `#` and there is at least one such line.
-4. `runWithAI(commentText, textarea)` — lazy-create one `LanguageModel` session reused across runs. Stream chunks via `getReader().read()`. Insert chunks at end of textarea. On done, call `window.run(textarea.value)`. Esc aborts via `AbortController`.
-5. Key handlers — capture-phase `preventDefault` for `Cmd/Ctrl+Shift+Enter` to block native shortcuts; bubble-phase logic that branches on `isCommentOnly`. Esc aborts. Reset button click handler.
-6. `bootPicoRuby()` — collect `<script type="text/picoruby">` tags, fetch sources, wrap in `class Object\n…\nend`, inject as `<script type="text/ruby">`, then inject IIFE loader script, then poll for `window.picorubyModule.ccall` and flip status to ready.
-
-### `window.run` wrapping
-
-```js
-const wrapped =
-  "class Object\n" +
-  "  begin\n" +
-  cleaned + "\n" +
-  "  rescue => __e\n" +
-  "    JS.global[:_lastError] = __e.class.to_s + ': ' + __e.message\n" +
-  "  end\n" +
-  "end\n";
+```
+window.THREE / window.scene / window.animatedObjects   refs for Ruby
+window._aiAborted                                       boolean abort flag
+window.setStatus(text, cls)                             DOM #status updater
+window.log(text, kind)                                  DOM #output appender
+window.insertAt(ta, text)                               textarea cursor insert
+window.resetScene()                                     dispose meshes + clear output
+window.run(code)                                        sync ccall picorb_create_task (no auto-status)
+window.scheduleRun(code)                                setTimeout(0) → ccall (escape from Ruby task) + auto-status 'ready' on success
 ```
 
-After `ccall`, a 200 ms `setTimeout` polls `window._lastError` and surfaces it to the output panel via `window.log(..., 'error')`. This is the only error surface (PicoRuby task queue has no completion callback).
+JS key handler:
+```js
+editor.addEventListener('keydown', (e) => {
+  if (cmd_shift_enter) { e.preventDefault(); window.run('App.handle_run'); }
+  else if (escape)     { window._aiAborted = true; }
+}, true);
+```
 
-### Markdown fence stripping
+JS reset button:
+```js
+document.getElementById('btn-reset').addEventListener('click', () => window.run('App.reset'));
+```
 
-AI sometimes emits ```` ```ruby ``` ```` fences despite the system prompt. `window.run` strips any line matching `/^```/` before wrapping.
-
----
-
-## main.rb structure
-
+Wrapper template (built by `buildWrap(code, autoStatusReady)` in JS):
 ```ruby
-require 'js'
-
-class Lib
-  T = JS.global[:THREE]
-  S = JS.global[:scene]
-  A = JS.global[:animatedObjects]
-
-  def self.cube(color)
-    g = T[:BoxGeometry].new(1, 1, 1)
-    m = T[:MeshStandardMaterial].new(JS::Bridge.to_js({color: color}))
-    mesh = T[:Mesh].new(g, m)
-    S.add(mesh); A.push(mesh); mesh
-  end
-
-  def self.sphere(color)
-    g = T[:SphereGeometry].new(0.7, 16, 16)
-    m = T[:MeshStandardMaterial].new(JS::Bridge.to_js({color: color}))
-    mesh = T[:Mesh].new(g, m)
-    S.add(mesh); A.push(mesh); mesh
+class Object
+  begin
+    <user code or App.method_call>
+    JS.global.setStatus('ready', 'ready')   # only if autoStatusReady=true
+  rescue => __e
+    JS.global.log(__e.class.to_s + ': ' + __e.message, 'error')
+    JS.global.setStatus('error', 'error')
   end
 end
 ```
 
-The whole file is wrapped by `bootPicoRuby` in `class Object\n…\nend`, registering `Lib` as `Object::Lib` so it survives across editor tasks.
+`window.run` (autoStatusReady=false) is used for App.* internal dispatch — those manage their own status. `window.scheduleRun` (autoStatusReady=true) is used for user code via the AI flow's final step.
 
 ---
 
-## index.html structure
-
-```html
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>picoruby-wasm-ai-repl</title>
-  <link rel="stylesheet" href="style.css">
-  <script type="importmap">
-  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.166.1/build/three.module.js" } }
-  </script>
-</head>
-<body>
-  <div id="header">
-    <span id="title">picoruby-wasm-ai-repl</span>
-    <span class="hint"><kbd>Cmd/Ctrl+Shift+Enter</kbd> run &nbsp; <kbd>Esc</kbd> abort</span>
-    <button id="btn-reset">Reset Scene</button>
-    <span id="status">loading…</span>
-  </div>
-  <div id="main">
-    <textarea id="editor" spellcheck="false"># rotating red cube
-</textarea>
-    <div id="right">
-      <canvas id="canvas"></canvas>
-      <div id="output"></div>
-    </div>
-  </div>
-  <script type="text/picoruby" src="main.rb"></script>
-  <script type="module" src="main.js"></script>
-</body>
-</html>
-```
-
-`<script type="text/picoruby">` is collected by `main.js`. `<script type="module">` runs `main.js` as an ES module so `import * as THREE from 'three'` works via importmap.
-
----
-
-## AI streaming flow
-
-1. User Cmd/Ctrl+Shift+Enter on a comment-only textarea
-2. `runWithAI(text, editor)` lazy-creates a `LanguageModel` session with the system prompt
-3. `session.promptStreaming(text)` returns a ReadableStream
-4. `getReader()` → loop `read()` → each `value` is a string chunk → `window.insertAt(editor, value)` appends at cursor (which is moved to end of textarea before streaming)
-5. On `done: true`, call `window.run(editor.value)` to execute the full content
-6. Esc fires `abortController.abort()` mid-loop; the loop breaks, `run()` is not called
-7. Session is reused across runs (no destroy on abort) — Gemini Nano context accumulates within the page's lifetime
-
-The single session reuse trades context-window growth for reduced per-invocation latency. Page reload resets it.
-
----
-
-## System prompt for `LanguageModel.create`
+## Ruby surface (the meat)
 
 ```
-You write PicoRuby (mruby) code for three.js. Output ONLY Ruby code. No markdown, no prose, no code fences.
-The VM is persistent: classes defined in one run survive to the next.
-Each run is wrapped in `class Object; ...; end` automatically.
+class Lib
+  def self.cube(color); end
+  def self.sphere(color); end
+end
 
-Available helpers (already defined in Lib):
-  Lib.cube(color_hex_int)
-  Lib.sphere(color_hex_int)
+class App
+  @@session = nil
+  SYSTEM_PROMPT = "..."
 
-Or raw three.js:
-  T = JS.global[:THREE]
-  S = JS.global[:scene]
-  A = JS.global[:animatedObjects]   # push here for auto-rotation
+  def self.boot                          # called once on page load via window.run('App.boot')
+    setStatus('ready', 'ready')
+    log("Prompt API not available...") if JS.global[:LanguageModel].nil?
+  end
 
-Color values: integer hex literals only, e.g. 0xff3333.
-Identifiers: ASCII only.
+  def self.handle_run                    # called from JS key handler
+    text = editor.value
+    if comment_only?(text)
+      stream_then_schedule(text, editor)
+    elsif text.strip.length > 0
+      setStatus('running…', 'busy')
+      JS.global.scheduleRun(text)        # escape + auto-ready
+    end
+  end
 
-FORBIDDEN (causes runtime errors in PicoRuby:wasm):
-  defined?  Hash#fetch  String#reverse  String#rjust
-  inline rescue  proc  lambda  ->  Math::PI
-  String#gsub with Regexp  module_function  Array#none?
+  def self.reset                         # called from JS reset button
+    JS.global.resetScene
+    @@session.destroy if @@session  rescue nil   # session destroy may fail in some Chrome states
+    @@session = nil
+    setStatus('ready', 'ready')
+  end
 
-Output ONLY the Ruby code, starting from the first line.
+  def self.comment_only?(text)           # split lines; non-blank line not starting with '#' → false
+    ...
+  end
+
+  def self.stream_then_schedule(comment_text, editor)
+    return log_and_set_error("Prompt API not available") if JS.global[:LanguageModel].nil?
+    setStatus('generating…', 'busy')
+    JS.global[:_aiAborted] = false
+    @@session ||= JS.global[:LanguageModel].create(JS::Bridge.to_js({systemPrompt: SYSTEM_PROMPT})).await
+
+    move_cursor_to_end(editor); ensure_trailing_newline(editor)
+    reader = @@session.promptStreaming(comment_text).getReader
+
+    loop do
+      break if (aborted = JS.global[:_aiAborted] == true)
+      chunk = reader.read.await
+      break if chunk[:done] == true
+      JS.global.insertAt(editor, chunk[:value]) if chunk[:value]
+    end
+    reader.releaseLock
+
+    if aborted
+      setStatus('aborted', '')
+    else
+      setStatus('running…', 'busy')
+      JS.global.scheduleRun(editor.value)
+    end
+  end
+end
 ```
 
----
-
-## Build sequence
-
-Phase 1 — scaffold + scene proof: write `index.html`, `style.css`, sections 1+6 of `main.js`, stub `main.rb`. Verify renderer + status flip in browser.
-
-Phase 2 — Lib + manual run: real `Lib.cube`/`Lib.sphere`, sections 2+5 of `main.js` (Cmd+Shift+Enter triggers `window.run` unconditionally). Verify `Lib.cube(0xff3333)` works in editor.
-
-Phase 3 — comment detection: add `isCommentOnly`, branch on it.
-
-Phase 4 — AI streaming: section 4. Verify `# red cube` → streams → runs.
-
-Phase 5 — cleanup: delete all v1 directories, rewrite README.md.
+(Pseudo-code condensed; actual main.rb ~140 lines.)
 
 ---
 
-## Manual test checklist (browser, post-cleanup)
+## PicoRuby:wasm constraints honored
 
-1. Page loads, status flips to "ready" within ~10 s.
-2. `Lib.cube(0x00ff88)` + Cmd+Shift+Enter → green cube rotates.
-3. `Lib.sphere(0xff3300)` + Cmd+Shift+Enter → orange sphere appears alongside.
-4. Reset Scene → meshes gone, output cleared, grid still rendering.
-5. `nonexistent_method` + Cmd+Shift+Enter → red error in output panel.
-6. `# rotating red cube` + Cmd+Shift+Enter → status "generating…" → chunks stream → status "running…" → red cube appears.
-7. During streaming, Esc → "aborted", no run.
-8. Reuse: another generation works without page reload.
-9. Mixed `# comment\nLib.cube(0x8800ff)` → runs directly (no AI).
-10. Empty editor + Cmd+Shift+Enter → no-op.
+- No `lambda` / `->` / `proc`. Use `def self.x` (all class methods).
+- No `module_function`.
+- No inline `rescue` (use `begin/rescue/end`).
+- No `Array#none?` (use `!any?` or explicit loop).
+- No `Class#name` (use `.to_s`).
+- `String#gsub` with Regexp forbidden.
+- No `defined?`, `Hash#fetch`, `String#reverse`, `String#rjust`, `Math::PI`.
+- No `<<~` heredoc (use string concat).
+- `class Object\n…\nend` wrap applied automatically by JS bootstrap and by `window.run` / `window.scheduleRun`.
+
+---
+
+## Boot sequence
+
+1. JS module loads → three.js scene + helpers initialized
+2. JS DOMContentLoaded → wires keydown + reset button (just dispatch shims)
+3. JS `bootPicoRuby()`:
+   - Collects `<script type="text/picoruby">` tags, fetches sources
+   - Concatenates and wraps in `class Object\n…\nend`, injects as `<script type="text/ruby">`
+   - Loads IIFE `https://cdn.jsdelivr.net/npm/@picoruby/wasm-wasi@latest/dist/init.iife.js`
+   - Polls `window.picorubyModule.ccall` (30s timeout)
+   - Calls `window.run('App.boot')`
+4. T0 (App.boot task): sets status `ready`, logs LanguageModel availability message if API missing
+
+---
+
+## Manual smoke (browser, post-implementation)
+
+Verified states:
+- Page loads → status flips `ready` (Ruby App.boot ran) ✓
+- LanguageModel undefined → info message in output ✓
+- `Lib.cube(0xff3333)` direct dispatch → animatedObjects 0→1, status `ready` (proves scheduleRun escape works) ✓
+- Multi-line `Lib.cube + Lib.sphere` → 0→2 ✓
+- `nonexistent_method_xyz` → red error in output, status `error` ✓
+- Comment-only with no AI → "Prompt API not available" error path ✓
+- Reset Scene → meshes 0, output cleared, AI session destroyed, status `ready` ✓
+
+Not yet verified (Chrome flag dependent):
+- AI streaming end-to-end
+- Esc abort
 
 ---
 
 ## Risks
 
-- **`window.LanguageModel` API name** — Chrome 138+ exposes the Prompt API at `window.LanguageModel`. Confirmed working in v1. No fallback to `window.ai.languageModel` per "no defensive code" directive.
-- **Streaming chunk format** — assumed incremental string chunks. Confirmed in early 2026 Chrome. If Chrome switches to cumulative, textarea would receive duplicated prefixes. Detect during manual test.
-- **`window.picorubyModule` polling** — indefinite poll with no timeout. CDN failure or IIFE break leaves status at "loading…" forever. Acceptable simplicity per directive.
-- **Status flip after `run()`** — `ccall` returns immediately, status flips to "ready" before the Ruby task actually executes. Errors are surfaced via 200 ms `_lastError` poll. Same heuristic as v1.
-
----
-
-## Open question deferred to user
-
-None. Direction is fully approved ("v2 に進んでokよ。… 過去互換や念の為は不要").
+- **scheduleRun escape** — empirically verified that `setTimeout(0) → ccall picorb_create_task` from Ruby task context spawns a child task that DOES execute. v1's failed nested-task case was synchronous; the setTimeout breaks synchrony.
+- **Class variable persistence** — `@@session` survives across `picorb_create_task` invocations because all tasks share the same `mrb_state`. Confirmed by `@@session.nil?` check working correctly across handle_run calls.
+- **`window._aiAborted` polling** — Ruby checks `JS.global[:_aiAborted]` once per `reader.read` iteration. Chunk granularity → at most 1 chunk delay between Esc press and abort.
+- **`server.rb` ARGV vs ENV** — fixed: `port = (ENV['PORT'] || ARGV[0] || 8000).to_i` so rake invocation works.
+- **`bootPicoRuby` 30s timeout** — added; surfaces "PicoRuby load timeout" if CDN fails or IIFE breaks.
