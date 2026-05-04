@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" fill="#0d0d1a" rx="8"/>
+  <text x="50%" y="52%" dominant-baseline="central" text-anchor="middle"
+        font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+        font-weight="700" font-size="34" fill="#ff3333">p&gt;</text>
+</svg>
