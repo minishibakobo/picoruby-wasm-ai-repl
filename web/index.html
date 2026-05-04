@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>picoruby-wasm-ai-repl — AI generates Ruby, PicoRuby drives three.js</title>
+  <title>picoruby-wasm-ai-repl</title>
   <link rel="stylesheet" href="style.css">
   <script type="importmap">
   {
@@ -14,51 +14,24 @@
 </head>
 <body>
 
-<div id="preloader">
-  <div class="msg">PicoRuby.wasm をロード中…</div>
-  <div class="sub">three.js + Chrome 組み込み AI を初期化しています</div>
-</div>
-
 <div id="header">
-  <h1>picoruby-wasm-ai-repl × three.js</h1>
-  <div class="spacer"></div>
-  <div class="help">
-    <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> Run
-    <kbd>Esc</kbd> Reset AI session
-  </div>
-  <button id="btn-observe" type="button">Observe</button>
-  <button id="btn-load" type="button">Load .rb</button>
-  <input id="file-input" type="file" accept=".rb,text/x-ruby" style="display:none">
-  <button id="btn-download" type="button">Download .rb</button>
-  <button id="btn-reset" type="button">Reset Scene</button>
-  <div id="status">起動中…</div>
+  <span id="title">picoruby-wasm-ai-repl</span>
+  <span class="hint"><kbd>Cmd/Ctrl+Shift+Enter</kbd> run &nbsp; <kbd>Esc</kbd> abort</span>
+  <button id="btn-reset">Reset Scene</button>
+  <span id="status">loading…</span>
 </div>
 
 <div id="main">
-  <div id="editor-pane">
-    <div class="pane-label">Editor — comments drive the AI, code drives PicoRuby + three.js</div>
-    <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off"># class Lib に def self.cube(color) を生やす: 引数の色で立方体を追加して mesh 返す
+  <textarea id="editor" spellcheck="false" autocomplete="off" autocapitalize="off"># rotating red cube
 </textarea>
-  </div>
-  <div id="canvas-pane">
-    <div class="pane-label">Scene — three.js renders here, AI-generated Ruby manipulates it</div>
-    <canvas id="three-canvas"></canvas>
+  <div id="right">
+    <canvas id="canvas"></canvas>
     <div id="output"></div>
   </div>
 </div>
 
-<!-- L0: JS layer -->
-<script type="module" src="js/three-setup.js"></script>
-<script src="js/bridge.js"></script>
-<script src="js/keys.js"></script>
+<script type="text/picoruby" src="main.rb"></script>
+<script type="module" src="main.js"></script>
 
-<!-- L1-L4: Ruby layer (loaded as a single task by picoruby-loader) -->
-<script type="text/picoruby" src="ruby/chrome_ai.rb"></script>
-<script type="text/picoruby" src="ruby/repl.rb"></script>
-<script type="text/picoruby" src="ruby/ai_flow.rb"></script>
-<script type="text/picoruby" src="ruby/playground.rb"></script>
-<script type="text/picoruby" src="ruby/boot.rb"></script>
-
-<script src="js/picoruby-loader.js"></script>
 </body>
 </html>
