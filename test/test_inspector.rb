@@ -178,4 +178,22 @@ class TestInspector < Test::Unit::TestCase
     assistant_content = Inspector::FEW_SHOT[5][:content]
     assert_match(/three/i, assistant_content)
   end
+
+  def test_initial_prompts_first_entry_is_system
+    arr = Inspector.initial_prompts
+    assert_equal 'system', arr[0][:role]
+    assert_equal Inspector::SYSTEM_PROMPT, arr[0][:content]
+  end
+
+  def test_initial_prompts_total_length_is_seven
+    assert_equal 7, Inspector.initial_prompts.length
+  end
+
+  def test_initial_prompts_few_shot_after_system
+    arr = Inspector.initial_prompts
+    Inspector::FEW_SHOT.each_with_index do |entry, i|
+      assert_equal entry[:role], arr[i + 1][:role]
+      assert_equal entry[:content], arr[i + 1][:content]
+    end
+  end
 end
