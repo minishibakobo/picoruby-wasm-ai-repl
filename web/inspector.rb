@@ -6,6 +6,14 @@ module Inspector
     "ALWAYS report the count of meshes first, then their colors, then notable positions or scales.\n" +
     "ALWAYS write in plain English, no markdown, no code, no JSON in the output.\n" +
     "ALWAYS treat empty input as a non-event and reply briefly."
+  FEW_SHOT = [
+    { role: 'user', content: '[]' },
+    { role: 'assistant', content: 'The scene is empty. Nothing has been added yet.' },
+    { role: 'user', content: '[{"type":"cube","color":"#ff3333","position":[0,0,0],"scale":[1,1,1]}]' },
+    { role: 'assistant', content: 'There is a single red cube at the origin with default scale. It is the only object in the scene.' },
+    { role: 'user', content: '[{"type":"cube","color":"#ff0000","position":[-1.5,0,0],"scale":[1,1,1]},{"type":"cube","color":"#00ff00","position":[0,0,0],"scale":[1,1,1]},{"type":"cube","color":"#0000ff","position":[1.5,0,0],"scale":[1,1,1]}]' },
+    { role: 'assistant', content: 'Three cubes in red, green, and blue are arranged in a horizontal row along the X axis at the same Y/Z. They have default scale.' }
+  ]
 
   def self.encode_json(value)
     if value.nil?
