@@ -78,23 +78,24 @@ module TestKit
   end
 
   class Runner
+    def self.log(report_to, s)
+      if report_to.nil?
+        JS.global.aireplLog(s)
+      else
+        report_to.puts(s)
+      end
+    end
+
     def self.run(report_to: nil)
-      log = ->(s) {
-        if report_to.nil?
-          JS.global.aireplLog(s)
-        else
-          report_to.puts(s)
-        end
-      }
-      results = Test.subclasses.map { |c| [c.name, c.new.run_all] }
+      results = Test.subclasses.map { |c| [c.to_s, c.new.run_all] }
       total_pass = 0; total_fail = 0; total_err = 0
       results.each do |name, t|
-        log.call("#{name}: pass=#{t.passed} fail=#{t.failed.size} error=#{t.errored.size}")
-        t.failed.each { |f| log.call("  FAIL #{f[:method]}: #{f[:message]}") }
-        t.errored.each { |e| log.call("  ERROR #{e[:method]}: #{e[:message]}") }
+        log(report_to, "#{name}: pass=#{t.passed} fail=#{t.failed.size} error=#{t.errored.size}")
+        t.failed.each { |f| log(report_to, "  FAIL #{f[:method]}: #{f[:message]}") }
+        t.errored.each { |e| log(report_to, "  ERROR #{e[:method]}: #{e[:message]}") }
         total_pass += t.passed; total_fail += t.failed.size; total_err += t.errored.size
       end
-      log.call("TOTAL: pass=#{total_pass} fail=#{total_fail} error=#{total_err}")
+      log(report_to, "TOTAL: pass=#{total_pass} fail=#{total_fail} error=#{total_err}")
       total_fail + total_err
     end
   end
