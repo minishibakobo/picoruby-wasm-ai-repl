@@ -1,24 +1,28 @@
-# Inspector module — pure-Ruby helpers for the v2.3 memory inspector.
-# Constants and class methods used by App.handle_inspect to build prompts,
-# serialize scene snapshots, and report status messages. JS-free; runs under
-# both PicoRuby:wasm (in browser) and MRI (under test-unit for unit tests).
+# Inspector module — pure-Ruby helpers for the generic memory inspector.
+# Domain-agnostic: the walker introspects any value (Ruby Hash/Array/object,
+# JS::Object) up to a user-specified depth. The AI prompt is generic and
+# expects the user to supply optional context (in any language) per call.
+# Runs under both PicoRuby:wasm (in browser) and MRI (under test-unit).
 module Inspector
-  EMPTY_MESSAGE = 'scene is empty — add an object first'
+  EMPTY_MESSAGE = 'nothing to inspect — type an expression or open a non-empty scene'
   UNAVAILABLE_MESSAGE = 'inspector unavailable — enable chrome://flags/#prompt-api-for-gemini-nano and reload'
 
+  TRUNCATED_MARKER = '...'
+
   SYSTEM_PROMPT =
-    "ALWAYS describe the given scene snapshot in 2-3 plain English sentences.\n" +
-    "ALWAYS report the count of meshes first, then their colors, then notable positions or scales.\n" +
-    "ALWAYS write in plain English, no markdown, no code, no JSON in the output.\n" +
-    "ALWAYS treat empty input as a non-event and reply briefly."
+    "ALWAYS describe the given JSON dump in 1-3 plain sentences.\n" +
+    "ALWAYS state the shape (count, types, structure) before discussing content.\n" +
+    "ALWAYS treat any user-supplied context above the dump as the authoritative description of what the dump represents.\n" +
+    "ALWAYS reply in the same language as the user-supplied context, or in English if no context is given.\n" +
+    "ALWAYS treat unfamiliar shapes as opaque structured data and describe what is observable."
 
   FEW_SHOT = [
-    { role: 'user', content: '[]' },
-    { role: 'assistant', content: 'The scene is empty. Nothing has been added yet.' },
-    { role: 'user', content: '[{"type":"cube","color":"#ff3333","position":[0,0,0],"scale":[1,1,1]}]' },
-    { role: 'assistant', content: 'There is a single red cube at the origin with default scale. It is the only object in the scene.' },
-    { role: 'user', content: '[{"type":"cube","color":"#ff0000","position":[-1.5,0,0],"scale":[1,1,1]},{"type":"cube","color":"#00ff00","position":[0,0,0],"scale":[1,1,1]},{"type":"cube","color":"#0000ff","position":[1.5,0,0],"scale":[1,1,1]}]' },
-    { role: 'assistant', content: 'Three cubes in red, green, and blue are arranged in a horizontal row along the X axis at the same Y/Z. They have default scale.' }
+    { role: 'user', content: '{"x":1,"y":2,"z":3}' },
+    { role: 'assistant', content: 'An object with three numeric properties named x, y, and z, holding the values 1, 2, and 3.' },
+    { role: 'user', content: '[{"name":"a","n":1},{"name":"b","n":2}]' },
+    { role: 'assistant', content: 'A list of two objects, each holding a string name and a numeric value n.' },
+    { role: 'user', content: 'null' },
+    { role: 'assistant', content: 'A null value.' }
   ]
 
   def self.initial_prompts
@@ -27,21 +31,64 @@ module Inspector
     result
   end
 
-  def self.color_to_hex(int_value)
-    hex = int_value.to_s(16)
-    while hex.length < 6
-      hex = '0' + hex
+  def self.build_user_message(json_str, context)
+    if context.nil? || context.length == 0
+      json_str
+    else
+      context + "\n\n" + json_str
     end
-    '#' + hex
   end
 
-  def self.mesh_hash(type_str, color_int, px, py, pz, sx, sy, sz)
-    {
-      type: type_str,
-      color: color_to_hex(color_int),
-      position: [px, py, pz],
-      scale: [sx, sy, sz]
-    }
+  # Universal walker. Returns a JSON-encodable value (nil/bool/Integer/Float/
+  # String/Array/Hash with string keys) describing `value` up to `depth` levels.
+  # At depth 0, non-primitives are replaced with TRUNCATED_MARKER ('...').
+  def self.dump(value, depth)
+    if value.nil?
+      nil
+    elsif value == true || value == false
+      value
+    elsif value.is_a?(Integer) || value.is_a?(Float)
+      value
+    elsif value.is_a?(String)
+      value
+    elsif depth <= 0
+      TRUNCATED_MARKER
+    elsif value.is_a?(Array)
+      value.map { |v| dump(v, depth - 1) }
+    elsif value.is_a?(Hash)
+      h = {}
+      value.each { |k, v| h[k.to_s] = dump(v, depth - 1) }
+      h
+    elsif value.class.to_s == 'JS::Object'
+      dump_js_object(value, depth)
+    else
+      dump_ruby_object(value, depth)
+    end
+  end
+
+  def self.dump_js_object(value, depth)
+    keys = JS.global[:Object].keys(value)
+    h = { '_class' => 'JS::Object' }
+    n = keys[:length].to_i
+    i = 0
+    while i < n
+      k = keys[i].to_s
+      h[k] = dump(value[k.to_sym], depth - 1)
+      i = i + 1
+    end
+    h
+  end
+
+  def self.dump_ruby_object(value, depth)
+    h = { '_class' => value.class.to_s }
+    value.instance_variables.each do |iv|
+      key = iv.to_s
+      if key.length > 0 && key[0] == '@'
+        key = key[1, key.length - 1]
+      end
+      h[key] = dump(value.instance_variable_get(iv), depth - 1)
+    end
+    h
   end
 
   def self.encode_json(value)
