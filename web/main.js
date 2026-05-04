@@ -84,6 +84,19 @@ window.appendInspect = function(text) {
 window.clearInspect = function() {
   const out = document.getElementById('inspect-output');
   while (out.firstChild) out.removeChild(out.firstChild);
+  const dump = document.getElementById('inspect-dump');
+  if (dump) dump.textContent = '';
+};
+
+window.setInspectDump = function(jsonStr) {
+  const dump = document.getElementById('inspect-dump');
+  if (!dump) return;
+  if (!jsonStr) { dump.textContent = ''; return; }
+  try {
+    dump.textContent = JSON.stringify(JSON.parse(jsonStr), null, 2);
+  } catch (e) {
+    dump.textContent = jsonStr;
+  }
 };
 
 window.resetScene = function() {

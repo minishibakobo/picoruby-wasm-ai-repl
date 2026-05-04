@@ -167,6 +167,7 @@ class App
     end
     dumped = Inspector.dump(value, depth.to_i)
     json = Inspector.encode_json(dumped)
+    JS.global.setInspectDump(json)
     user_msg = Inspector.build_user_message(json, context.to_s)
     inspect_stream(user_msg)
   rescue => e

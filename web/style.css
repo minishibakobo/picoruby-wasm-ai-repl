@@ -187,12 +187,30 @@ body {
 
 #inspect-output {
   padding: 8px 12px;
+  border-bottom: 1px solid #2a2a4a;
+}
+#inspect-output:empty {
+  border-bottom: none;
 }
 #inspect-output:empty::before {
   content: 'Type a target expression and press Inspect.';
   color: #555;
   font-style: italic;
 }
+
+#inspect-dump {
+  padding: 8px 12px;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #98c8d8;
+  white-space: pre;
+  overflow-x: auto;
+  max-height: 200px;
+  margin: 0;
+  background: #0e0e18;
+}
+#inspect-dump:empty { display: none; }
 
 .log-entry { margin-bottom: 4px; white-space: pre-wrap; word-break: break-word; }
 .log-entry.info  { color: #6cf; }
