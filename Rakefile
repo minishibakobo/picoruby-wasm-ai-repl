@@ -5,4 +5,13 @@ task :server, [:port] do |_t, args|
   load File.expand_path('web/server.rb', __dir__)
 end
 
-task default: :server
+require 'rake/testtask'
+
+Rake::TestTask.new(:test) do |t|
+  t.libs << 'test'
+  t.libs << 'web'
+  t.test_files = FileList['test/test_*.rb']
+  t.verbose = true
+end
+
+task default: :test
