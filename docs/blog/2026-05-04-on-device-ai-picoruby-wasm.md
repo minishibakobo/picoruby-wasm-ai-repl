@@ -22,7 +22,7 @@ const reader = session.promptStreaming('hello').getReader();
 
 ### 本記事の構成
 
-picoruby-wasm + Chrome 内蔵 LanguageModel を組み合わせた REPL を作り、AI 生成コードを editor に流し込んで実行する仕組み(章 1)、その手法の限界の言語化(章 2)、そこから「観察+言語化なら向くのでは」という仮説への転換(章 3)、その仮説を検証する Memory Inspector の実装(章 4)、評価(章 5)、次の山(章 6)、という構成で進めます。
+picoruby-wasm + Chrome 内蔵 LanguageModel を組み合わせた REPL を作り、AI 生成コードを editor に流し込んで実行する仕組み(章 1)、その手法の限界の言語化(章 2)、そこから「観察+言語化なら向くのでは」という仮説への転換(章 3)、その仮説を検証する Memory Inspector の実装(章 4)、評価(章 5)、v2.4 で domain config を捨てて Generic Inspector に作り直す話(章 6)、さらに次の山(章 7)、という構成で進めます。
 
 ## 章 1: editor を「コンテキスト汚染」する手法と効果
 
@@ -362,7 +362,81 @@ color_int = mat[:color].getHex.to_i
 
 加えて副次的に、**AI を debug ツールとして使う** という発想を得ました。observation pipeline が壊れていたら AI の発話がおかしくなる、それで気づける ── テスト不能な領域(JS bridge やリモート API の挙動)で、AI の出力が integration test の代わりになる、という非典型な使い方です。
 
-## 章 6: 次の山
+## 章 6: v2.4 — 真のデバッガーへ、 Generic Inspector に作り直す
+
+### 反省: domain-specific は debugger やない
+
+v2.3 MVP を見せたとき、 ユーザから一刀両断: 「domain ごとの用意は NG。 そんなデバッガーはありえない」。
+
+たしかに、 gdb も lldb も Chrome DevTools も `pp` も、 「scene モード / heap モード」 で分かれてへん。 任意の値を universal に dump、 universal に語る、 だけ。 v2.3 の Inspector は scene mesh から color/position/scale を抜く `mesh_hash` を持っとった ── これは debugger やない、 scene viewer や。
+
+### 4 層の generic pipeline
+
+```
+[ Selector ] → [ Universal Walker ] → [ Serializer ] → [ Generic AI Prompt ] → [ Streamer ]
+```
+
+universal walker は domain 不問:
+
+- primitive (nil / bool / Number / String) → そのまま
+- Array / Hash → 各要素を再帰
+- JS::Object → `Object.keys` の own enumerable のみ再帰(prototype chain は無視)
+- Ruby object → `instance_variables` で取得した ivar のみ再帰
+- depth 制限は **ユーザが UI で指定**、 0 で `'...'` truncate
+
+`mesh_hash` / `color_to_hex` は完全削除。 domain config ゼロ。
+
+### context は user が書く
+
+few-shot もドメイン説明も engine に baked しない。 ユーザが Inspect ボタン押すとき任意言語で context 文字列を書く。 例: 「これは three.js の mesh 配列です」。 AI はその context を「dump の権威ある説明」として扱い、 **同じ言語で** 答える。
+
+UI:
+
+```
+[target expression]  Lib::A
+[depth] 2  [context (ja/en)] これは three.js の mesh 配列です
+[Inspect]
+```
+
+button → JS が `App.handle_inspect((Lib::A), 2, "これは three.js の mesh 配列です")` という Ruby code を picoruby に投入。 expression が動的に eval されて値になり、 walker に渡る。 **observation の追加 = コード追加 0 行**。
+
+### 多言語化の壁 — 章 2 の教訓ふたたび
+
+最初の v2.4 で、 日本語 context を渡しても出力は **英語のまま** でした。 system prompt に「同じ言語で返せ」と書いても small model は few-shot に強く引きずられる ── 全部英語の few-shot を見せたら英語しか吐かん。
+
+章 2 の **「small model に否定 / 抽象指示は届かない、 具体例を見せろ」** と同じパターン。 日本語 few-shot pair を 1 個追加:
+
+```ruby
+{ role: 'user', content: "これは座標を表します。\n\n{\"x\":1,\"y\":2,\"z\":3}" },
+{ role: 'assistant', content: '3 つの数値プロパティ x、y、z を持つオブジェクトで、それぞれ 1、2、3 を保持しています。座標として解釈できます。' }
+```
+
+再 smoke 結果(verbatim、 1 mesh の scene + context 「これは three.js の mesh 配列です」):
+
+```
+これは three.js で使用される mesh オブジェクトを表す JSON です。
+オブジェクトは nested であり、uuid、名前、タイプ、位置、回転、スケールなどのさまざまな
+プロパティを含む複雑な構造を持っています。mesh オブジェクトは、geometry と material への
+参照を含んでおり、これらはオブジェクトの外観と形状を決定します。
+```
+
+✅ 日本語で出る ✅ context (three.js / mesh) を取り込む ✅ 内容も正確(uuid / geometry / material は dump に存在)。
+
+### 実証
+
+- **universal walker + user-supplied context = 任意の値を、 任意の言語で、 AI に narrate させる** debugger 基盤が成立
+- domain 知識を engine から完全排除しても精度は保てる(context があれば、 むしろ向上する)
+- 多言語対応は **few-shot の "show, don't tell"** で起動する ── system prompt だけでは足りない
+- depth knob で user が詳細度を制御 ── small model に「depth N まで read」 と指示するより walker 側で truncate して渡す方が安定
+
+### 残りの宿題
+
+- **cycle detection**: 今は depth-bound で凌ぐ。 cycle が深い structure で stack 食う可能性
+- **size guard**: depth だけやと巨大 hash 1 個で爆発。 max keys / max bytes の guard が要る
+- **selector の安全性**: 任意 Ruby 式 eval。 single-user dev tool やから sandbox 不要で OK
+- **JS::Object の prototype methods**: `Object.keys` は own enumerable のみ。 関数(getHex 等)は出ない。 補強するなら `Reflect.ownKeys` + descriptor 検査
+
+## 章 7: 次の山
 
 MVP が動いた今、3 つの方向があります。
 
