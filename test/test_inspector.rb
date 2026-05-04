@@ -145,4 +145,37 @@ class TestInspector < Test::Unit::TestCase
   def test_system_prompt_forbids_markdown_via_positive
     assert_match(/no markdown/, Inspector::SYSTEM_PROMPT)
   end
+
+  def test_few_shot_has_3_pairs
+    assert_equal 6, Inspector::FEW_SHOT.length
+  end
+
+  def test_few_shot_alternates_user_assistant
+    Inspector::FEW_SHOT.each_with_index do |entry, i|
+      expected_role = (i % 2 == 0) ? 'user' : 'assistant'
+      assert_equal expected_role, entry[:role], "entry #{i} role"
+    end
+  end
+
+  def test_few_shot_first_pair_is_empty_scene
+    assert_equal '[]', Inspector::FEW_SHOT[0][:content]
+    assert_match(/empty/i, Inspector::FEW_SHOT[1][:content])
+  end
+
+  def test_few_shot_second_pair_is_single_red_cube
+    user_content = Inspector::FEW_SHOT[2][:content]
+    assert_match(/cube/, user_content)
+    assert_match(/#ff3333/, user_content)
+    assistant_content = Inspector::FEW_SHOT[3][:content]
+    assert_match(/red cube/i, assistant_content)
+  end
+
+  def test_few_shot_third_pair_is_three_colored_cubes
+    user_content = Inspector::FEW_SHOT[4][:content]
+    assert_match(/#ff0000/, user_content)
+    assert_match(/#00ff00/, user_content)
+    assert_match(/#0000ff/, user_content)
+    assistant_content = Inspector::FEW_SHOT[5][:content]
+    assert_match(/three/i, assistant_content)
+  end
 end
