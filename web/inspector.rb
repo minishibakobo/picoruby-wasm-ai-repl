@@ -14,6 +14,8 @@ module Inspector
     elsif value.is_a?(String)
       escaped = value.gsub('\\', '\\\\\\\\').gsub('"', '\\"')
       '"' + escaped + '"'
+    elsif value.is_a?(Array)
+      '[' + value.map { |v| encode_json(v) }.join(',') + ']'
     else
       raise ArgumentError, 'unsupported type: ' + value.class.to_s
     end
