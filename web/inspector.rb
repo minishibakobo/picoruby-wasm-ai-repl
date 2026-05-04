@@ -15,6 +15,14 @@ module Inspector
     { role: 'assistant', content: 'Three cubes in red, green, and blue are arranged in a horizontal row along the X axis at the same Y/Z. They have default scale.' }
   ]
 
+  def self.initial_prompts
+    result = [{ role: 'system', content: SYSTEM_PROMPT }]
+    FEW_SHOT.each do |entry|
+      result.push(entry)
+    end
+    result
+  end
+
   def self.encode_json(value)
     if value.nil?
       'null'
