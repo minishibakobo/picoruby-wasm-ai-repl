@@ -64,4 +64,27 @@ class TestInspector < Test::Unit::TestCase
   def test_encode_json_nested_array
     assert_equal '[[1,2],[3,4]]', Inspector.encode_json([[1, 2], [3, 4]])
   end
+
+  def test_encode_json_empty_hash
+    assert_equal '{}', Inspector.encode_json({})
+  end
+
+  def test_encode_json_hash_string_keys
+    assert_equal '{"a":1}', Inspector.encode_json({ 'a' => 1 })
+  end
+
+  def test_encode_json_hash_symbol_keys
+    assert_equal '{"a":1}', Inspector.encode_json({ a: 1 })
+  end
+
+  def test_encode_json_hash_multiple_keys
+    result = Inspector.encode_json({ name: 'cube', count: 3 })
+    assert_equal '{"name":"cube","count":3}', result
+  end
+
+  def test_encode_json_nested_hash_in_array
+    input = [{ type: 'cube', color: '#ff3333', position: [0, 0, 0] }]
+    expected = '[{"type":"cube","color":"#ff3333","position":[0,0,0]}]'
+    assert_equal expected, Inspector.encode_json(input)
+  end
 end
