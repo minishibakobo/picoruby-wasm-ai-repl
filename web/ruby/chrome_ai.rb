@@ -67,4 +67,33 @@ module ChromeAI
       end
     end
   end
+
+  class Summarizer
+    # options: { type: "key-points" | "tl;dr" | "headline" | "teaser",
+    #            format: "plain-text" | "markdown",
+    #            length: "short" | "medium" | "long" }
+    def self.create(options = nil)
+      js_session = JS.global[:Summarizer].create(*[ChromeAI.to_js_options(options)].compact).await
+      Session.new(js_session)
+    end
+
+    class Session
+      def initialize(js_session)
+        @js = js_session
+      end
+
+      def summarize(text, options = nil)
+        if options
+          @js.summarize(text.to_s, ChromeAI.to_js_options(options)).await.to_s
+        else
+          @js.summarize(text.to_s).await.to_s
+        end
+      end
+
+      def destroy
+        @js.destroy if @js.respond_to?(:destroy)
+        @js = nil
+      end
+    end
+  end
 end
