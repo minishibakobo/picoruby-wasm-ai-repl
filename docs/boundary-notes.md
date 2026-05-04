@@ -58,3 +58,27 @@ Playground 修正の過程で playground.rb の `<<~RUBY ... RUBY` と string co
 
 ### 2026-05-04 — Rule of 3 — ChromeAI::BaseSession 抽出 — gem-candidate
 LanguageModel / Translator / Summarizer の各 Session クラスで `initialize(js_session)` と `destroy` が完全重複してたので `ChromeAI::BaseSession` に昇格。`.create` クラスメソッドは API 固有のオプション扱いが違うので残す。これは将来 mrbgem 化のときに切り出す共通基盤の最小単位。
+
+---
+
+## v1 Retrospective (2026-05-04)
+
+### Boundary candidates confirmed
+- **L1 ChromeAI** is cleanly separable: zero L2/L3 coupling verified. `BaseSession` + `to_js_options` is the smallest reusable foundation.
+- **L0 bridge.js helpers** (`aireplRunInMain`, `aireplRunString`, `aireplLog`, `aireplLoadFile`, `aireplObserveLines`, `aireplDownload`, `aireplListClasses`) are consumer-specific, NOT gem candidates — they wrap the picoruby-wasm task injection mechanism, not the AI APIs.
+- **L2 Repl** turned out portable across consumers that share the same DOM-task model. Editor / Runner / Output / Persistence / Observer are reusable; `aireplRunString` would need to ship alongside if Repl moves to a gem.
+
+### Open questions for v2+
+- Should `BaseSession` own `.create`? Currently each subclass implements `.create` separately because option shape differs. Worth revisiting once a 4th API joins.
+- Streaming `AbortController` is exposed as a JS pattern (Esc resets session) but not as a Ruby API. v2 candidate.
+- `Object#constants` task-local issue: still unsolved; consumer-side regex parse remains the workaround.
+- `Repl::Runner.run_string` works but only as a thin pass-through to `aireplRunString`; the original "Hash → JS object → textarea.value" Plan path failed silently. If we add a Ruby-only test runner later, this seam needs hardening.
+- Deferred from Phase 2.10: nested `picorb_create_task` calls from inside a running task never execute. Either (a) document this loud limitation in the gem README, (b) provide a `Task.spawn`-style API that emulates queuing via JS bridge, or (c) wait for upstream picoruby-wasm to fix the scheduler.
+
+### picoruby-wasm upstream issues to file
+- (carry forward from v0 entries above) JSON escape gap, `String#gsub` Regexp arity.
+- Confirmed in v1: `lambda` / `proc` / `<<~` heredoc / `module_function` / `Array#none?` / `Class#name` / nested `picorb_create_task` — concrete repros recorded above.
+
+### TDD discipline notes
+- All Phase 2/3/4 features followed RED → GREEN → REFACTOR as separate commits (TestKit ran the red and green states in the browser with chrome-devtools-mcp).
+- A handful of Plan-induced fixes (lambda removal, none? rewrite, run_string rerouting, inline Lib definition) were folded into the same commit as the surrounding work and called out in the message body — not split into RED/GREEN/REFACTOR — because they were "make Plan code actually compile under PicoRuby:wasm" bugfixes, not new behavior.
