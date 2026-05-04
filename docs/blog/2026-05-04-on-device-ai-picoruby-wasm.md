@@ -117,3 +117,64 @@ FEW_SHOT_EXAMPLES = [
 - 1 リクエストの遅延は数百 ms 程度、stream で出るので体感は速い
 
 ここまでが「動いた話」です。次の章で「動かなかった話」をします。
+
+## 章 2: 動かなかった話 — small model の壁
+
+### 限界 1: few-shot 外で即崩壊
+
+few-shot に無いパターンが来た瞬間、Nano の能力は崩壊します。たとえば「# 赤い三角錐をブルームで輝かせながら回転」というコメントを投げると:
+
+```ruby
+Lib.tetrahedron(0x00ff00)
+```
+
+`Lib.tetrahedron` というメソッドは存在しません。`NoMethodError: undefined method 'tetrahedron' for Class` が右下に出て止まる、という結末です。「ブルームで輝かせながら」という修飾は完全に無視されています。
+
+### 限界 2: PicoRuby:wasm 固有制約と MRI 知識の混線
+
+Nano の学習データには標準 MRI Ruby と Three.js のコード例が大量に含まれているはずで、生成出力も MRI 前提になりがちです。具体例として:
+
+- `Math.PI` を吐く(MRI なら `Math::PI`、PicoRuby:wasm では Math モジュール自体に PI 定数が無い)
+- `Hash#fetch` を使う(PicoRuby では未実装)
+- inline rescue (`x rescue nil`) を使う(PicoRuby では構文エラー)
+
+「PicoRuby は標準 Ruby とは違うんだ」を system prompt に書いても、small model は **訓練分布に引っ張られて** 強い指示を上書きします。指示で制約を伝える方法は限界がありました。
+
+### 限界 3: 否定制約はモデルに無視される
+
+最初の system prompt は否定で書いていました:
+
+```
+Output ONLY Ruby code. No markdown, no prose, no code fences, no other languages.
+```
+
+結果、Python のチュートリアルが markdown コードフェンスで囲まれて出てくる、という見事な無視っぷりでした。LLM、特に small model は **否定制約を理解する能力が弱い** ことが知られています。これを踏まえて全部の指示を肯定 imperative に書き換えました:
+
+```
+ALWAYS reply with PicoRuby code. The reply IS Ruby code, plain text, executable as-is.
+ALWAYS start the reply with `Lib.`, `[`, `(`, or a Ruby identifier letter.
+ALWAYS keep the reply short: 1 line preferred, up to 10 lines maximum.
+ALWAYS use `Lib.cube(c)` or `Lib.sphere(c)` where c is a hex integer like 0xff3333.
+```
+
+「ALWAYS X」と「ALWAYS Y」を並べると、Python や markdown が混入する確率は劇的に下がりました。 **negation は教えるな、affirmative imperative で示せ** はあらゆる LLM プロンプトに通じます。
+
+### 限界 4: editor 直書き込みは再帰的汚染リスク
+
+「コードを editor に流し込む」設計には危うさがあります。AI が出した誤ったコードが editor に残ったまま次のリクエストを送ると、その誤コードは「過去出力 = 妥当なパターン」として AI のコンテキストに混ざる可能性があります。今回の MVP では明示的に過去出力を context に流し込んでいませんが、ユーザが editor を見て手動で書き換えてから再リクエストするフローは、**AI が "前回の自分の出力" を学習データのように扱う循環** を起こしかねません。
+
+### 限界 5: chrome-devtools-mcp で smoke 自動化できない
+
+Chrome の on-device AI service は、`navigator.webdriver === true` のとき **service is not running** で create を拒否します。これはセキュリティ上の意図的な仕様で、puppeteer / Playwright / chrome-devtools-mcp すべて該当します。AI を呼ぶ部分は **manual な目視 smoke しか許されない**、というのは想定外の制約でした。CI に乗せたかったらモックで代替するしか手がありません。
+
+### 限界の総括
+
+ここまでの試行錯誤で見えたのは:
+
+- **Nano にコード生成を任せるのは、定型 + few-shot で固められる範囲に限る**
+- **修飾語が増えると即破綻する** (small model の compositionality limitation)
+- **PicoRuby:wasm 固有性は system prompt では伝えきれない** (訓練分布の強さ)
+- **否定で書くな、肯定で書け**
+- **AI 部分は人間の目で smoke するしかない**
+
+これらの限界を見たうえで、「では Nano が **得意な仕事** は何か?」を問い直す必要が出てきました。次の章はその問いへの回答です。
