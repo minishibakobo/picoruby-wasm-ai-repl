@@ -22,18 +22,32 @@ class App
   @@session = nil
 
   SYSTEM_PROMPT =
-    "Output PicoRuby code only. No prose, no markdown, no code fences, no other languages.\n" +
-    "Helpers: Lib.cube(c), Lib.sphere(c) where c is hex int like 0xff3333.\n" +
-    "Raw three.js: T = JS.global[:THREE], S = JS.global[:scene], A = JS.global[:animatedObjects].\n" +
-    "Forbidden: defined?, Hash#fetch, proc, lambda, ->, Math::PI, module_function, Array#none?, inline rescue."
+    "ALWAYS reply with PicoRuby code. The reply IS Ruby code, plain text, executable as-is.\n" +
+    "ALWAYS start the reply with `Lib.`, `[`, `(`, or a Ruby identifier letter.\n" +
+    "ALWAYS keep the reply short: 1 line preferred, up to 10 lines maximum.\n" +
+    "ALWAYS use `Lib.cube(c)` or `Lib.sphere(c)` where c is a hex integer like 0xff3333.\n" +
+    "ALWAYS use `JS.global[:THREE]`, `JS.global[:scene]`, `JS.global[:animatedObjects]` for raw three.js.\n" +
+    "ALWAYS rely on auto-rotation: meshes returned by Lib.cube and Lib.sphere already spin in the render loop, so the reply for a request like 'rotating red cube' is simply `Lib.cube(0xff3333)`.\n" +
+    "ALWAYS write decimal floats for angles (use 0.785 for a quarter turn, 1.571 for a half turn, 3.14159 for pi).\n" +
+    "ALWAYS reply in English ASCII only. The output is RUBY ONLY."
 
   FEW_SHOT_EXAMPLES = [
     {role: "user", content: "# red cube"},
     {role: "assistant", content: "Lib.cube(0xff3333)"},
-    {role: "user", content: "# blue sphere"},
+    {role: "user", content: "# rotating red cube"},
+    {role: "assistant", content: "Lib.cube(0xff3333)"},
+    {role: "user", content: "# spinning blue sphere"},
     {role: "assistant", content: "Lib.sphere(0x3366ff)"},
-    {role: "user", content: "# 3 cubes in a row, rainbow"},
-    {role: "assistant", content: "[0xff0000, 0x00ff00, 0x0000ff].each_with_index do |c, i|\n  m = Lib.cube(c)\n  m[:position].set(i * 1.5 - 1.5, 0, 0)\nend"}
+    {role: "user", content: "# green cube"},
+    {role: "assistant", content: "Lib.cube(0x33cc66)"},
+    {role: "user", content: "# yellow sphere"},
+    {role: "assistant", content: "Lib.sphere(0xffdd33)"},
+    {role: "user", content: "# 3 cubes in a row rainbow"},
+    {role: "assistant", content: "[0xff0000, 0x00ff00, 0x0000ff].each_with_index do |c, i|\n  m = Lib.cube(c)\n  m[:position].set(i * 1.5 - 1.5, 0, 0)\nend"},
+    {role: "user", content: "# big purple cube"},
+    {role: "assistant", content: "m = Lib.cube(0x9933ff)\nm[:scale].set(2, 2, 2)"},
+    {role: "user", content: "# white sphere on top"},
+    {role: "assistant", content: "m = Lib.sphere(0xffffff)\nm[:position].set(0, 1.5, 0)"}
   ]
 
   def self.boot
@@ -89,7 +103,13 @@ class App
 
     if @@session.nil?
       initial = [{role: "system", content: SYSTEM_PROMPT}] + FEW_SHOT_EXAMPLES
-      opts = JS::Bridge.to_js({initialPrompts: initial, temperature: 0.2, topK: 1})
+      opts = JS::Bridge.to_js({
+        initialPrompts: initial,
+        temperature: 0.2,
+        topK: 1,
+        expectedInputs: [{type: "text", languages: ["en"]}],
+        expectedOutputs: [{type: "text", languages: ["en"]}]
+      })
       @@session = JS.global[:LanguageModel].create(opts).await
     end
 
