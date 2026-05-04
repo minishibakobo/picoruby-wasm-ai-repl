@@ -44,4 +44,27 @@ module ChromeAI
       end
     end
   end
+
+  class Translator
+    # options: { sourceLanguage: "ja", targetLanguage: "en" }
+    def self.create(options)
+      js_session = JS.global[:Translator].create(ChromeAI.to_js_options(options)).await
+      Session.new(js_session)
+    end
+
+    class Session
+      def initialize(js_session)
+        @js = js_session
+      end
+
+      def translate(text)
+        @js.translate(text.to_s).await.to_s
+      end
+
+      def destroy
+        @js.destroy if @js.respond_to?(:destroy)
+        @js = nil
+      end
+    end
+  end
 end
