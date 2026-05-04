@@ -22,28 +22,19 @@ class App
   @@session = nil
 
   SYSTEM_PROMPT =
-    "You write PicoRuby (mruby) code for three.js. Output ONLY Ruby code. No markdown, no prose, no code fences.\n" +
-    "The VM is persistent: classes defined in one run survive to the next.\n" +
-    "Each run is wrapped in `class Object; ...; end` automatically.\n" +
-    "\n" +
-    "Available helpers (already defined in Lib):\n" +
-    "  Lib.cube(color_hex_int)\n" +
-    "  Lib.sphere(color_hex_int)\n" +
-    "\n" +
-    "Or raw three.js:\n" +
-    "  T = JS.global[:THREE]\n" +
-    "  S = JS.global[:scene]\n" +
-    "  A = JS.global[:animatedObjects]\n" +
-    "\n" +
-    "Color values: integer hex literals only, e.g. 0xff3333.\n" +
-    "Identifiers: ASCII only.\n" +
-    "\n" +
-    "FORBIDDEN (causes runtime errors in PicoRuby:wasm):\n" +
-    "  defined?  Hash#fetch  String#reverse  String#rjust\n" +
-    "  inline rescue  proc  lambda  ->  Math::PI\n" +
-    "  String#gsub with Regexp  module_function  Array#none?\n" +
-    "\n" +
-    "Output ONLY the Ruby code, starting from the first line."
+    "Output PicoRuby code only. No prose, no markdown, no code fences, no other languages.\n" +
+    "Helpers: Lib.cube(c), Lib.sphere(c) where c is hex int like 0xff3333.\n" +
+    "Raw three.js: T = JS.global[:THREE], S = JS.global[:scene], A = JS.global[:animatedObjects].\n" +
+    "Forbidden: defined?, Hash#fetch, proc, lambda, ->, Math::PI, module_function, Array#none?, inline rescue."
+
+  FEW_SHOT_EXAMPLES = [
+    {role: "user", content: "# red cube"},
+    {role: "assistant", content: "Lib.cube(0xff3333)"},
+    {role: "user", content: "# blue sphere"},
+    {role: "assistant", content: "Lib.sphere(0x3366ff)"},
+    {role: "user", content: "# 3 cubes in a row, rainbow"},
+    {role: "assistant", content: "[0xff0000, 0x00ff00, 0x0000ff].each_with_index do |c, i|\n  m = Lib.cube(c)\n  m[:position].set(i * 1.5 - 1.5, 0, 0)\nend"}
+  ]
 
   def self.boot
     JS.global.setStatus("ready", "ready")
@@ -97,7 +88,8 @@ class App
     JS.global[:_aiAborted] = false
 
     if @@session.nil?
-      opts = JS::Bridge.to_js({systemPrompt: SYSTEM_PROMPT})
+      initial = [{role: "system", content: SYSTEM_PROMPT}] + FEW_SHOT_EXAMPLES
+      opts = JS::Bridge.to_js({initialPrompts: initial, temperature: 0.2, topK: 1})
       @@session = JS.global[:LanguageModel].create(opts).await
     end
 
