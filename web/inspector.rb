@@ -31,4 +31,13 @@ module Inspector
     end
     '#' + hex
   end
+
+  def self.mesh_hash(type_str, color_int, px, py, pz, sx, sy, sz)
+    {
+      type: type_str,
+      color: color_to_hex(color_int),
+      position: [px, py, pz],
+      scale: [sx, sy, sz]
+    }
+  end
 end
