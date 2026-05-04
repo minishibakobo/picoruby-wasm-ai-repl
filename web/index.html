@@ -27,7 +27,16 @@
 </textarea>
   <div id="right">
     <canvas id="canvas"></canvas>
-    <div id="output"></div>
+    <div id="bottom">
+      <div id="tabs">
+        <button class="tab active" data-tab="console">console</button>
+        <button class="tab" data-tab="inspect">inspect</button>
+        <span class="tab-spacer"></span>
+        <button id="btn-inspect">Inspect Now</button>
+      </div>
+      <div id="output" class="tab-pane active"></div>
+      <div id="inspect-pane" class="tab-pane"></div>
+    </div>
   </div>
 </div>
 
