@@ -3,3 +3,4 @@
 *.pid
 .bundle/
 Gemfile.lock
+.superpowers/
