@@ -221,6 +221,20 @@ v0 で発覚した「`picorb_create_task` 跨ぎで `Object#constants` が task-
 - **v4**: `boundary-notes.md` ふまえて `picoruby-chrome-ai` を別 repo として cut
 - **v5**: picoruby/picoruby ツリーへ upstream PR
 
+### 10.1 別軸: prism による (Pico)Ruby コード解析 (v2 候補)
+
+(Pico)Ruby コードを決定論的に検索・編集する用途で **`@ruby/prism` (npm の WebAssembly 版 prism)** を JS 側 L0 に組み込む。
+
+- **採用理由**: picoruby-wasm を改造せずに consumer 内で完結。AST 走査・編集 API がそのまま使える
+- **不採用にした選択肢**:
+  - `picoruby-prism` mrbgem は WIP かつ mrubyc バインディングのみ(picoruby-wasm = mruby なので動かん)、`Prism.parse` も prettyprint 文字列を返すだけで AST API なし
+- **ユースケース候補**:
+  - AI 生成コードの構文エラー事前検出 → ストリーミング中に invalid と分かれば session を destroy せずリトライプロンプト
+  - `Repl::Observer` の regex parse を prism AST 走査に置換、より頑健に
+  - 「session log 内の `Lib.cube(...)` 呼び出しを全列挙」「特定 method 定義を探して body 抽出」等の決定論的クエリ
+- **L0 追加予定**: `web/js/prism-bridge.js` + `window.aireplPrismParse(source)` ヘルパー
+- **v1 の boundary-notes.md にすでに finding 記録済**(picoruby-prism の現状)、v2 着手時の判断材料に
+
 ## 11. 用語集
 
 | 用語 | 意味 |
