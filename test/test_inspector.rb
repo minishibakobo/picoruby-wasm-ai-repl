@@ -126,4 +126,23 @@ class TestInspector < Test::Unit::TestCase
     expected = '{"type":"cube","color":"#ff3333","position":[0.0,0.0,0.0],"scale":[1.0,1.0,1.0]}'
     assert_equal expected, Inspector.encode_json(h)
   end
+
+  def test_system_prompt_uses_positive_imperatives_only
+    p = Inspector::SYSTEM_PROMPT
+    p.split("\n").reject { |l| l.strip.length == 0 }.each do |line|
+      assert_match(/^ALWAYS /, line, "rule must start with ALWAYS: '#{line}'")
+    end
+  end
+
+  def test_system_prompt_mentions_2_to_3_sentences
+    assert_match(/2-3/, Inspector::SYSTEM_PROMPT)
+  end
+
+  def test_system_prompt_mentions_count_first
+    assert_match(/count of meshes first/, Inspector::SYSTEM_PROMPT)
+  end
+
+  def test_system_prompt_forbids_markdown_via_positive
+    assert_match(/no markdown/, Inspector::SYSTEM_PROMPT)
+  end
 end
