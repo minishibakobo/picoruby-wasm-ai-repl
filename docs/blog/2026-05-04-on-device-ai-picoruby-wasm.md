@@ -462,4 +462,4 @@ picoruby-wasm が export している API の範囲で、VM heap や Class 階�
 
 ---
 
-(本記事のソース実装は [github.com/bash0C7/picoruby-wasm-ai-repl](https://github.com/bash0C7/picoruby-wasm-ai-repl) v2.3 タグにあります。)
+(本記事のソース実装は [github.com/bash0C7/picoruby-wasm-ai-repl](https://github.com/bash0C7/picoruby-wasm-ai-repl) ── domain-specific MVP は v2.3 タグ、 generic 版は v2.4 タグ にあります。)
