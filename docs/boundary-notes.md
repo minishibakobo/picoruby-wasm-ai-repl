@@ -26,4 +26,11 @@ PicoRuby の `String#gsub` は Regexp を受け取れず "undefined method 'leng
 
 ## v1 実装中の発見
 
-(ここに追記していく)
+### 2026-05-04 — `lambda` / `->` リテラル / `proc` は PicoRuby:wasm 不可 — upstream-issue
+Plan が提示した `log = ->(s) { ... }` は PicoRuby:wasm でパース通らず "Exception in task: NoMethodError" になる。回避策はクラスメソッドかインライン block。CLAUDE.md の禁止リストに既出だが、Plan 草案で踏み抜いたんで TestKit::Runner で `def self.log(report_to, s)` に直した (commit 1eb3f2b)。Plan を継承するときは原則確認すること。
+
+### 2026-05-04 — `Class#name` が anon class っぽい挙動 — upstream-issue 候補
+`class Foo < TestKit::Test; end` のようにトップレベルで定義した class でも、`inherited` フックで集めた Class オブジェクトに対して `c.name` を呼ぶと `nil` 風 / "undefined method 'name' for Class" になることがあった。`c.to_s` だとちゃんと "SmokeTest" が返る。`class Object; ...; end` ラップで定数登録経路を経由してるはずやけど、Module#name は別の経路を見てる疑い。`mrbgems/picoruby-mruby/lib/mruby/src/class.c::mrb_mod_to_s` と `mrb_mod_name` の実装差を要調査。
+
+### 2026-05-04 — Plan の CDN URL は v0 と整合してない — consumer (Plan 修正)
+Plan の Task 1.3 が指定する `cdn.jsdelivr.net/npm/picoruby/dist/picoruby.js` (ESM default export) は v0 が使ってる `@picoruby/wasm-wasi/dist/init.iife.js` とは別パッケージ。test runner では v0 と同じ iife loader + `<script type="text/ruby">` パターンに統一した (commit ef583b2)。後続 Phase でも CDN URL は iife 経路で固定する。
