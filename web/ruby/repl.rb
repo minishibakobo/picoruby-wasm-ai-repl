@@ -27,8 +27,7 @@ module Repl
     end
 
     def self.run_string(s)
-      fake = { value: s }
-      JS.global.aireplRunInMain(JS::Bridge.to_js(fake))
+      JS.global.aireplRunString(s)
     end
   end
 

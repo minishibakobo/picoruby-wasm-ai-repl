@@ -66,6 +66,37 @@ window.aireplRunInMain = function(textarea) {
   return taskId;
 };
 
+window.aireplRunString = function(s) {
+  if (!window.picorubyModule || !window.picorubyModule.ccall) {
+    console.error('[airepl] picorubyModule not ready');
+    return -1;
+  }
+  window._aireplLastError = null;
+  const cleaned = String(s)
+    .split('\n')
+    .filter(line => !line.trim().match(/^```/))
+    .join('\n');
+  const wrapped =
+    "class Object\n" +
+    "  begin\n" +
+    cleaned +
+    "\n  rescue => __airepl_err\n" +
+    "    JS.global[:_aireplLastError] = __airepl_err.class.to_s + ': ' + __airepl_err.message\n" +
+    "  end\n" +
+    "end\n";
+  const taskId = window.picorubyModule.ccall(
+    'picorb_create_task', 'number', ['string'], [wrapped]
+  );
+  if (taskId >= 0 && cleaned.trim().length > 0) {
+    window._aireplSessionLog.push(cleaned);
+    const matches = cleaned.matchAll(/^\s*(?:class|module)\s+([A-Z][A-Za-z0-9_]*)\b/gm);
+    for (const m of matches) {
+      window._aireplDefinedClasses.add(m[1]);
+    }
+  }
+  return taskId;
+};
+
 window.aireplListClasses = function() {
   return Array.from(window._aireplDefinedClasses);
 };
