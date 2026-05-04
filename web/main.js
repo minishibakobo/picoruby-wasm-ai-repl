@@ -76,14 +76,14 @@ window.insertAt = function(ta, text) {
 };
 
 window.appendInspect = function(text) {
-  const pane = document.getElementById('inspect-pane');
-  pane.appendChild(document.createTextNode(String(text)));
-  pane.scrollTop = pane.scrollHeight;
+  const out = document.getElementById('inspect-output');
+  out.appendChild(document.createTextNode(String(text)));
+  out.scrollTop = out.scrollHeight;
 };
 
 window.clearInspect = function() {
-  const pane = document.getElementById('inspect-pane');
-  while (pane.firstChild) pane.removeChild(pane.firstChild);
+  const out = document.getElementById('inspect-output');
+  while (out.firstChild) out.removeChild(out.firstChild);
 };
 
 window.resetScene = function() {
@@ -164,9 +164,16 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.getElementById('btn-inspect').addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'inspect'));
-    document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === 'inspect-pane'));
-    window.run('App.handle_inspect');
+    const expr = document.getElementById('inspect-target').value.trim();
+    const depth = parseInt(document.getElementById('inspect-depth').value, 10) || 2;
+    const context = document.getElementById('inspect-context').value || '';
+    if (!expr) {
+      window.clearInspect();
+      window.appendInspect('nothing to inspect — type an expression first');
+      return;
+    }
+    const code = 'App.handle_inspect((' + expr + '), ' + depth + ', ' + JSON.stringify(context) + ')';
+    window.run(code);
   });
 });
 

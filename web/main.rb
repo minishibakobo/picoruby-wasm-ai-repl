@@ -158,62 +158,23 @@ class App
     JS.global.setStatus("error", "error")
   end
 
-  def self.collect_app_objects
-    arr = JS.global[:animatedObjects]
-    n = arr[:length].to_i
-    result = []
-    i = 0
-    while i < n
-      obj = arr[i]
-      type_str = "mesh"
-      geom = obj[:geometry]
-      if geom
-        type_id = geom[:type].to_s
-        if type_id == "BoxGeometry"
-          type_str = "cube"
-        elsif type_id == "SphereGeometry"
-          type_str = "sphere"
-        end
-      end
-      mat = obj[:material]
-      color_int = 0
-      if mat && mat[:color]
-        color_int = mat[:color].getHex.to_i
-      end
-      pos = obj[:position]
-      scl = obj[:scale]
-      result.push(Inspector.mesh_hash(
-        type_str,
-        color_int,
-        pos[:x].to_f, pos[:y].to_f, pos[:z].to_f,
-        scl[:x].to_f, scl[:y].to_f, scl[:z].to_f
-      ))
-      i = i + 1
-    end
-    result
-  end
-
-  def self.handle_inspect
+  def self.handle_inspect(value, depth, context)
     JS.global.clearInspect
     if JS.global[:LanguageModel].nil?
       JS.global.appendInspect(Inspector::UNAVAILABLE_MESSAGE)
       JS.global.setStatus("error", "error")
       return
     end
-    snapshot = collect_app_objects
-    if snapshot.length == 0
-      JS.global.appendInspect(Inspector::EMPTY_MESSAGE)
-      JS.global.setStatus("ready", "ready")
-      return
-    end
-    snapshot_json = Inspector.encode_json(snapshot)
-    inspect_stream(snapshot_json)
+    dumped = Inspector.dump(value, depth.to_i)
+    json = Inspector.encode_json(dumped)
+    user_msg = Inspector.build_user_message(json, context.to_s)
+    inspect_stream(user_msg)
   rescue => e
     JS.global.appendInspect("\n[inspector error: " + e.class.to_s + ": " + e.message + "]")
     JS.global.setStatus("error", "error")
   end
 
-  def self.inspect_stream(snapshot_json)
+  def self.inspect_stream(user_msg)
     JS.global.setStatus("inspecting…", "busy")
     JS.global[:_aiAborted] = false
     if @@inspect_session.nil?
@@ -221,12 +182,12 @@ class App
         initialPrompts: Inspector.initial_prompts,
         temperature: 0.4,
         topK: 3,
-        expectedInputs: [{type: "text", languages: ["en"]}],
-        expectedOutputs: [{type: "text", languages: ["en"]}]
+        expectedInputs: [{type: "text", languages: ["en", "ja"]}],
+        expectedOutputs: [{type: "text", languages: ["en", "ja"]}]
       })
       @@inspect_session = JS.global[:LanguageModel].create(opts).await
     end
-    reader = @@inspect_session.promptStreaming(snapshot_json).getReader
+    reader = @@inspect_session.promptStreaming(user_msg).getReader
     aborted = false
     loop do
       if JS.global[:_aiAborted] == true

@@ -31,11 +31,17 @@
       <div id="tabs">
         <button class="tab active" data-tab="console">console</button>
         <button class="tab" data-tab="inspect">inspect</button>
-        <span class="tab-spacer"></span>
-        <button id="btn-inspect">Inspect Now</button>
       </div>
       <div id="output" class="tab-pane active"></div>
-      <div id="inspect-pane" class="tab-pane"></div>
+      <div id="inspect-pane" class="tab-pane">
+        <div id="inspect-form">
+          <input type="text" id="inspect-target" placeholder="target expression (Ruby) — e.g., Lib::A">
+          <label>depth: <input type="number" id="inspect-depth" value="2" min="0" max="10"></label>
+          <input type="text" id="inspect-context" placeholder="context (optional, ja/en) — describe what this expression represents">
+          <button id="btn-inspect">Inspect</button>
+        </div>
+        <div id="inspect-output"></div>
+      </div>
     </div>
   </div>
 </div>

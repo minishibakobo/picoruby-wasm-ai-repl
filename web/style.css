@@ -139,7 +139,39 @@ body {
 .tab:hover { color: #ccf; background: #1e1e3a; }
 .tab.active { color: #fff; background: #2a2a55; }
 
-.tab-spacer { flex: 1; }
+.tab-pane {
+  display: none;
+  max-height: 200px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.tab-pane.active { display: block; }
+#output { padding: 8px 12px; }
+
+#inspect-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #2a2a4a;
+  align-items: center;
+}
+#inspect-target { flex: 1 1 100%; min-width: 200px; }
+#inspect-context { flex: 1 1 100%; }
+#inspect-target, #inspect-context, #inspect-depth {
+  background: #1a1a2a;
+  color: #d0d0e0;
+  border: 1px solid #2a2a4a;
+  border-radius: 3px;
+  padding: 4px 6px;
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+#inspect-target:focus, #inspect-context:focus, #inspect-depth:focus { border-color: #4a4a88; }
+#inspect-depth { width: 50px; }
+#inspect-form label { font-size: 11px; color: #888; }
 
 #btn-inspect {
   font-family: inherit;
@@ -147,24 +179,17 @@ body {
   color: #aab;
   background: #1e1e3a;
   border: 1px solid #4444aa;
-  padding: 2px 9px;
+  padding: 3px 12px;
   border-radius: 3px;
   cursor: pointer;
 }
 #btn-inspect:hover { border-color: #6cf; color: #6cf; }
-#btn-inspect:disabled { opacity: 0.4; cursor: not-allowed; }
 
-.tab-pane {
-  display: none;
-  max-height: 180px;
-  overflow-y: auto;
+#inspect-output {
   padding: 8px 12px;
-  font-size: 12px;
-  line-height: 1.5;
 }
-.tab-pane.active { display: block; }
-#inspect-pane:empty::before {
-  content: 'Press "Inspect Now" to summarize the scene.';
+#inspect-output:empty::before {
+  content: 'Type a target expression and press Inspect.';
   color: #555;
   font-style: italic;
 }
