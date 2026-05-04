@@ -178,7 +178,7 @@ class App
       mat = obj[:material]
       color_int = 0
       if mat && mat[:color]
-        color_int = mat[:color][:getHex].call.to_i
+        color_int = mat[:color].getHex.to_i
       end
       pos = obj[:position]
       scl = obj[:scale]
