@@ -175,6 +175,38 @@ class App
     JS.global.setStatus("error", "error")
   end
 
+  def self.list_inspectable_to_js
+    ruby = []
+    begin
+      Object.constants.each { |c| ruby.push(c.to_s) }
+      ruby = ruby.sort
+    rescue
+    end
+
+    lib = []
+    begin
+      Lib.constants.each { |c| lib.push("Lib::" + c.to_s) }
+      lib = lib.sort
+    rescue
+    end
+
+    js_keys = []
+    begin
+      keys = JS.global[:Object].keys(JS.global)
+      n = keys[:length].to_i
+      i = 0
+      while i < n
+        js_keys.push("JS.global[:" + keys[i].to_s + "]")
+        i = i + 1
+      end
+      js_keys = js_keys.sort
+    rescue
+    end
+
+    data = { ruby: ruby, lib: lib, js: js_keys }
+    JS.global.setInspectableList(Inspector.encode_json(data))
+  end
+
   def self.inspect_stream(user_msg)
     JS.global.setStatus("inspecting…", "busy")
     JS.global[:_aiAborted] = false

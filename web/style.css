@@ -173,7 +173,7 @@ body {
 #inspect-depth { width: 50px; }
 #inspect-form label { font-size: 11px; color: #888; }
 
-#btn-inspect {
+#btn-inspect, #btn-list {
   font-family: inherit;
   font-size: 11px;
   color: #aab;
@@ -183,7 +183,38 @@ body {
   border-radius: 3px;
   cursor: pointer;
 }
-#btn-inspect:hover { border-color: #6cf; color: #6cf; }
+#btn-inspect:hover, #btn-list:hover { border-color: #6cf; color: #6cf; }
+#btn-list { padding: 3px 8px; }
+
+#inspect-list {
+  display: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #2a2a4a;
+  max-height: 100px;
+  overflow-y: auto;
+}
+#inspect-list.active { display: flex; }
+.inspect-section-label {
+  font-size: 10px;
+  color: #888;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 2px 4px;
+  flex-basis: 100%;
+}
+.inspect-chip {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 10px;
+  background: #1e1e3a;
+  color: #aab;
+  border: 1px solid #2a2a4a;
+  border-radius: 3px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.inspect-chip:hover { border-color: #6cf; color: #6cf; }
 
 #inspect-output {
   padding: 8px 12px;

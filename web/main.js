@@ -99,6 +99,34 @@ window.setInspectDump = function(jsonStr) {
   }
 };
 
+window.setInspectableList = function(jsonStr) {
+  const container = document.getElementById('inspect-list');
+  if (!container) return;
+  while (container.firstChild) container.removeChild(container.firstChild);
+  if (!jsonStr) { container.classList.remove('active'); return; }
+  let data;
+  try { data = JSON.parse(jsonStr); } catch (e) { container.classList.remove('active'); return; }
+  const sections = [['ruby', 'Top-level constants'], ['lib', 'Lib namespace'], ['js', 'JS.global keys']];
+  for (const [key, label] of sections) {
+    if (!data[key] || data[key].length === 0) continue;
+    const head = document.createElement('span');
+    head.className = 'inspect-section-label';
+    head.textContent = label;
+    container.appendChild(head);
+    for (const name of data[key]) {
+      const chip = document.createElement('button');
+      chip.className = 'inspect-chip';
+      chip.textContent = name;
+      chip.addEventListener('click', () => {
+        document.getElementById('inspect-target').value = name;
+        container.classList.remove('active');
+      });
+      container.appendChild(chip);
+    }
+  }
+  container.classList.add('active');
+};
+
 window.resetScene = function() {
   while (animatedObjects.length) {
     const obj = animatedObjects.pop();
@@ -174,6 +202,10 @@ document.addEventListener('DOMContentLoaded', () => {
         p.classList.toggle('active', isTarget);
       });
     });
+  });
+
+  document.getElementById('btn-list').addEventListener('click', () => {
+    window.run('App.list_inspectable_to_js');
   });
 
   document.getElementById('btn-inspect').addEventListener('click', () => {
