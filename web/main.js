@@ -75,6 +75,17 @@ window.insertAt = function(ta, text) {
   ta.selectionStart = ta.selectionEnd = start + text.length;
 };
 
+window.appendInspect = function(text) {
+  const pane = document.getElementById('inspect-pane');
+  pane.appendChild(document.createTextNode(String(text)));
+  pane.scrollTop = pane.scrollHeight;
+};
+
+window.clearInspect = function() {
+  const pane = document.getElementById('inspect-pane');
+  while (pane.firstChild) pane.removeChild(pane.firstChild);
+};
+
 window.resetScene = function() {
   while (animatedObjects.length) {
     const obj = animatedObjects.pop();
@@ -87,6 +98,7 @@ window.resetScene = function() {
   }
   const out = document.getElementById('output');
   while (out.firstChild) out.removeChild(out.firstChild);
+  if (window.clearInspect) window.clearInspect();
 };
 
 function buildWrap(code, autoStatusReady) {
@@ -137,6 +149,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('btn-reset').addEventListener('click', () => {
     window.run('App.reset');
+  });
+
+  document.querySelectorAll('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.tab-pane').forEach((p) => {
+        const isTarget = (target === 'console' && p.id === 'output') ||
+                         (target === 'inspect' && p.id === 'inspect-pane');
+        p.classList.toggle('active', isTarget);
+      });
+    });
+  });
+
+  document.getElementById('btn-inspect').addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'inspect'));
+    document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === 'inspect-pane'));
+    window.run('App.handle_inspect');
   });
 });
 
