@@ -104,4 +104,26 @@ class TestInspector < Test::Unit::TestCase
     assert_equal '#0000ff', Inspector.color_to_hex(0x0000ff)
     assert_equal '#000010', Inspector.color_to_hex(16)
   end
+
+  def test_mesh_hash_cube_at_origin
+    h = Inspector.mesh_hash('cube', 0xff3333, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+    assert_equal 'cube', h[:type]
+    assert_equal '#ff3333', h[:color]
+    assert_equal [0.0, 0.0, 0.0], h[:position]
+    assert_equal [1.0, 1.0, 1.0], h[:scale]
+  end
+
+  def test_mesh_hash_sphere_offset
+    h = Inspector.mesh_hash('sphere', 0x3366ff, 1.5, -0.5, 0.0, 2.0, 2.0, 2.0)
+    assert_equal 'sphere', h[:type]
+    assert_equal '#3366ff', h[:color]
+    assert_equal [1.5, -0.5, 0.0], h[:position]
+    assert_equal [2.0, 2.0, 2.0], h[:scale]
+  end
+
+  def test_mesh_hash_serializes_to_expected_json
+    h = Inspector.mesh_hash('cube', 0xff3333, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+    expected = '{"type":"cube","color":"#ff3333","position":[0.0,0.0,0.0],"scale":[1.0,1.0,1.0]}'
+    assert_equal expected, Inspector.encode_json(h)
+  end
 end
