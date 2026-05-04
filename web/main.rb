@@ -78,6 +78,14 @@ class App
       end
       @@session = nil
     end
+    if @@inspect_session
+      begin
+        @@inspect_session.destroy
+      rescue
+      end
+      @@inspect_session = nil
+    end
+    JS.global.clearInspect
     JS.global.setStatus("ready", "ready")
   end
 
