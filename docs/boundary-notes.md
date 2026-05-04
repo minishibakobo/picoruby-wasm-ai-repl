@@ -34,3 +34,9 @@ Plan が提示した `log = ->(s) { ... }` は PicoRuby:wasm でパース通ら�
 
 ### 2026-05-04 — Plan の CDN URL は v0 と整合してない — consumer (Plan 修正)
 Plan の Task 1.3 が指定する `cdn.jsdelivr.net/npm/picoruby/dist/picoruby.js` (ESM default export) は v0 が使ってる `@picoruby/wasm-wasi/dist/init.iife.js` とは別パッケージ。test runner では v0 と同じ iife loader + `<script type="text/ruby">` パターンに統一した (commit ef583b2)。後続 Phase でも CDN URL は iife 経路で固定する。
+
+### 2026-05-04 — `module_function` が PicoRuby:wasm でクラスメソッドを露出しない — upstream-issue
+`module Foo; module_function; def bar; end; end` で `Foo.bar` を呼ぶと `NoMethodError: private method 'bar' called for Module` になる。standard mruby/CRuby では `module_function` は class method としても利用可能にする実装だが、PicoRuby:wasm はそうなっていない模様。回避策: `def self.bar` を直書きで全 method 宣言する。Repl 全 submodule (Editor/Runner/Output/Persistence/Observer) でこの書き換えを実施した (commit 含む Phase 2.8)。
+
+### 2026-05-04 — `Array#none?` 不在 — upstream-issue
+PicoRuby:wasm の Array に `none?` が無い (`undefined method 'none?' for Array`)。`!any?` で代替。Plan が用意した `code.split("\n").none? { ... }` を `!split.any? { ... }` 風に書き換え。`Enumerable#none?` 全般が落ちる可能性あり、当面 any? チェーンで凌ぐ。
