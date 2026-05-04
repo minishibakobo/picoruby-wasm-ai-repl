@@ -1,4 +1,18 @@
 module Inspector
   EMPTY_MESSAGE = 'scene is empty — add an object first'
   UNAVAILABLE_MESSAGE = 'inspector unavailable — enable chrome://flags/#prompt-api-for-gemini-nano and reload'
+
+  def self.encode_json(value)
+    if value.nil?
+      'null'
+    elsif value == true
+      'true'
+    elsif value == false
+      'false'
+    elsif value.is_a?(Integer) || value.is_a?(Float)
+      value.to_s
+    else
+      raise ArgumentError, 'unsupported type: ' + value.class.to_s
+    end
+  end
 end
