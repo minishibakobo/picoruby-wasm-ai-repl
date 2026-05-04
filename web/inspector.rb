@@ -23,4 +23,12 @@ module Inspector
       raise ArgumentError, 'unsupported type: ' + value.class.to_s
     end
   end
+
+  def self.color_to_hex(int_value)
+    hex = int_value.to_s(16)
+    while hex.length < 6
+      hex = '0' + hex
+    end
+    '#' + hex
+  end
 end
