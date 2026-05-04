@@ -14,6 +14,7 @@ module Inspector
     "ALWAYS state the shape (count, types, structure) before discussing content.\n" +
     "ALWAYS treat any user-supplied context above the dump as the authoritative description of what the dump represents.\n" +
     "ALWAYS reply in the same language as the user-supplied context, or in English if no context is given.\n" +
+    "ALWAYS use Japanese for the entire reply when the user-supplied context contains Japanese characters.\n" +
     "ALWAYS treat unfamiliar shapes as opaque structured data and describe what is observable."
 
   FEW_SHOT = [
@@ -22,7 +23,9 @@ module Inspector
     { role: 'user', content: '[{"name":"a","n":1},{"name":"b","n":2}]' },
     { role: 'assistant', content: 'A list of two objects, each holding a string name and a numeric value n.' },
     { role: 'user', content: 'null' },
-    { role: 'assistant', content: 'A null value.' }
+    { role: 'assistant', content: 'A null value.' },
+    { role: 'user', content: "これは座標を表します。\n\n{\"x\":1,\"y\":2,\"z\":3}" },
+    { role: 'assistant', content: '3 つの数値プロパティ x、y、z を持つオブジェクトで、それぞれ 1、2、3 を保持しています。座標として解釈できます。' }
   ]
 
   def self.initial_prompts
