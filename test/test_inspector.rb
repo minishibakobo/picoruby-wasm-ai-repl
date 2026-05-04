@@ -48,4 +48,20 @@ class TestInspector < Test::Unit::TestCase
   def test_encode_json_empty_string
     assert_equal '""', Inspector.encode_json('')
   end
+
+  def test_encode_json_empty_array
+    assert_equal '[]', Inspector.encode_json([])
+  end
+
+  def test_encode_json_array_of_integers
+    assert_equal '[1,2,3]', Inspector.encode_json([1, 2, 3])
+  end
+
+  def test_encode_json_array_mixed
+    assert_equal '[1,"a",null,true]', Inspector.encode_json([1, 'a', nil, true])
+  end
+
+  def test_encode_json_nested_array
+    assert_equal '[[1,2],[3,4]]', Inspector.encode_json([[1, 2], [3, 4]])
+  end
 end
