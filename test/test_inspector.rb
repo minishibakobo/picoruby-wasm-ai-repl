@@ -32,4 +32,20 @@ class TestInspector < Test::Unit::TestCase
     assert_equal '1.5', Inspector.encode_json(1.5)
     assert_equal '0.0', Inspector.encode_json(0.0)
   end
+
+  def test_encode_json_simple_string
+    assert_equal '"hello"', Inspector.encode_json('hello')
+  end
+
+  def test_encode_json_string_with_quote
+    assert_equal '"a\"b"', Inspector.encode_json('a"b')
+  end
+
+  def test_encode_json_string_with_backslash
+    assert_equal '"a\\\\b"', Inspector.encode_json('a\\b')
+  end
+
+  def test_encode_json_empty_string
+    assert_equal '""', Inspector.encode_json('')
+  end
 end
