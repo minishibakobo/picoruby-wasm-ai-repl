@@ -51,8 +51,8 @@ walk 結果の pretty-printed JSON は AI narration の下に並ぶので、 「
 ## 起動
 
 ```bash
-ghq get github.com/bash0C7/picoruby-wasm-ai-repl
-cd $(ghq root)/github.com/bash0C7/picoruby-wasm-ai-repl
+ghq get github.com/minishibakobo/picoruby-wasm-ai-repl
+cd $(ghq root)/github.com/minishibakobo/picoruby-wasm-ai-repl
 bundle install
 bundle exec rake server         # http://localhost:8000/
 ```
