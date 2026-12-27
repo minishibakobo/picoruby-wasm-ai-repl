@@ -243,7 +243,7 @@ async function bootPicoRuby() {
   }
   await new Promise((resolve, reject) => {
     const loaderScript = document.createElement('script');
-    loaderScript.src = 'https://cdn.jsdelivr.net/npm/@picoruby/wasm-wasi@latest/dist/init.iife.js';
+    loaderScript.src = 'https://cdn.jsdelivr.net/npm/@picoruby/wasm-wasi@4.1.0/dist/init.iife.js';
     loaderScript.onload = resolve;
     loaderScript.onerror = () => reject(new Error('Failed to load PicoRuby IIFE'));
     document.body.appendChild(loaderScript);
