@@ -10,7 +10,7 @@ wasm:
 gems:
   picorake:
     source: https://github.com/minishibakobo/picorake.git
-    revision: 04e2c500cf4b15f1b4c8d3ace8110a18f1662b1a
+    revision: f8a142bba78f5f68221b92ff7d52ffc52336d3d1
   picoruby-picotest-parallel:
     source: https://github.com/minishibakobo/picoruby-picotest-parallel.git
     revision: "78906f9824e2af95832fbb9ae1cc70794f3f5f78"
