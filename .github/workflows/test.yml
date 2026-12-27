@@ -1,0 +1,41 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LC_ALL: C.UTF-8
+      PICO_REF: 2a0081ad605f501e6ae62e1074eccf8eb3a87373
+      RUBY_BUILD_REF: v20261226
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+      - run: |
+          git init -q "$RUNNER_TEMP/pico"
+          git -C "$RUNNER_TEMP/pico" fetch -q --depth 1 https://github.com/minishibakobo/picoruby-selfhost "$PICO_REF"
+          git -C "$RUNNER_TEMP/pico" checkout -q FETCH_HEAD
+          echo "$RUNNER_TEMP/pico/exe" >> "$GITHUB_PATH"
+          version=$(sed -n 's/^picoruby: *//p' pico.yml)
+          echo "PICORUBY_VERSION=$version" >> "$GITHUB_ENV"
+          echo "PICORUBY=$HOME/picoruby-$version/bin/picoruby" >> "$GITHUB_ENV"
+      - uses: actions/cache@v5
+        id: picoruby
+        with:
+          path: ~/picoruby-${{ env.PICORUBY_VERSION }}
+          key: picoruby-${{ env.PICORUBY_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PICO_REF }}
+      - if: steps.picoruby.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch "$RUBY_BUILD_REF" https://github.com/rbenv/ruby-build "$RUNNER_TEMP/ruby-build"
+          "$RUNNER_TEMP/ruby-build/bin/ruby-build" "$RUNNER_TEMP/pico/ruby-build/picoruby-$PICORUBY_VERSION" "$HOME/picoruby-$PICORUBY_VERSION"
+      - run: rake lint test
