@@ -1,6 +1,3 @@
 .DS_Store
-*.log
-*.pid
-.bundle/
-Gemfile.lock
-.superpowers/
+/.bundle/gems/
+/.pico/

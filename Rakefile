@@ -1,17 +1,16 @@
-desc 'Start local dev server (default port 8000)'
-task :server, [:port] do |_t, args|
-  port = args[:port] || '8000'
-  ENV['PORT'] = port
-  ruby File.expand_path('web/server.rb', __dir__), port
+task default: %w[lint test]
+
+desc "Serve web/ on http://localhost:8000/ (server[PORT] for another port)"
+task :server, [:port] do |_, args|
+  sh "bundle", "exec", "ruby", "web/server.rb", args[:port] || "8000"
 end
 
-require 'rake/testtask'
-
-Rake::TestTask.new(:test) do |t|
-  t.libs << 'test'
-  t.libs << 'web'
-  t.test_files = FileList['test/test_*.rb']
-  t.verbose = true
+desc "Run test/ on PicoRuby"
+task :test do
+  sh "pico", "test"
 end
 
-task default: :test
+desc "Check the code that CRuby runs with RuboCop's Lint"
+task :lint do
+  sh "bundle", "exec", "rubocop", "Gemfile", "Rakefile", "web/server.rb"
+end

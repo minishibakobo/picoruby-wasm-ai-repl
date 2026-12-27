@@ -1,11 +1,6 @@
-require_relative 'helper'
-require 'inspector'
+load "#{ENV['PICO_TEST_DIR']}/../web/inspector.rb"
 
-class TestInspector < Test::Unit::TestCase
-  # ------------------------------------------------------------
-  # Status messages
-  # ------------------------------------------------------------
-
+class InspectorTest < Picotest::Test
   def test_empty_message_text
     assert_equal 'nothing to inspect — type an expression or open a non-empty scene', Inspector::EMPTY_MESSAGE
   end
@@ -13,10 +8,6 @@ class TestInspector < Test::Unit::TestCase
   def test_unavailable_message_text
     assert_equal 'inspector unavailable — enable chrome://flags/#prompt-api-for-gemini-nano and reload', Inspector::UNAVAILABLE_MESSAGE
   end
-
-  # ------------------------------------------------------------
-  # encode_json — generic, kept from v2.3
-  # ------------------------------------------------------------
 
   def test_encode_json_nil; assert_equal 'null', Inspector.encode_json(nil); end
   def test_encode_json_true; assert_equal 'true', Inspector.encode_json(true); end
@@ -29,10 +20,6 @@ class TestInspector < Test::Unit::TestCase
   def test_encode_json_array_of_integers; assert_equal '[1,2,3]', Inspector.encode_json([1, 2, 3]); end
   def test_encode_json_hash_string_keys; assert_equal '{"a":1}', Inspector.encode_json({ 'a' => 1 }); end
   def test_encode_json_hash_symbol_keys; assert_equal '{"a":1}', Inspector.encode_json({ a: 1 }); end
-
-  # ------------------------------------------------------------
-  # dump — universal walker
-  # ------------------------------------------------------------
 
   def test_dump_nil_passes_through
     assert_nil Inspector.dump(nil, 3)
@@ -88,7 +75,7 @@ class TestInspector < Test::Unit::TestCase
   def test_dump_ruby_object_uses_instance_variables
     s = Sample.new(10, 20)
     result = Inspector.dump(s, 3)
-    assert_equal 'TestInspector::Sample', result['_class']
+    assert_equal 'InspectorTest::Sample', result['_class']
     assert_equal 10, result['x']
     assert_equal 20, result['y']
   end
@@ -98,59 +85,47 @@ class TestInspector < Test::Unit::TestCase
     assert_equal '...', Inspector.dump(s, 0)
   end
 
-  # ------------------------------------------------------------
-  # SYSTEM_PROMPT — generic, language-agnostic
-  # ------------------------------------------------------------
-
   def test_system_prompt_uses_positive_imperatives_only
     Inspector::SYSTEM_PROMPT.split("\n").reject { |l| l.strip.length == 0 }.each do |line|
-      assert_match(/^ALWAYS /, line, "rule must start with ALWAYS: '#{line}'")
+      assert_true(line.start_with?("ALWAYS "))
     end
   end
 
   def test_system_prompt_mentions_shape
-    assert_match(/shape|count|types/, Inspector::SYSTEM_PROMPT)
+    assert_true(Inspector::SYSTEM_PROMPT.match?(/shape|count|types/))
   end
 
   def test_system_prompt_mentions_language_matching
-    assert_match(/same language|user.+context|context.+language/i, Inspector::SYSTEM_PROMPT)
+    assert_true(Inspector::SYSTEM_PROMPT.match?(/same language|user.+context|context.+language/i))
   end
 
   def test_system_prompt_no_domain_specific_words
-    bad_words = ['mesh', 'cube', 'sphere', 'scene', 'three\.js', 'color']
+    bad_words = ['mesh', 'cube', 'sphere', 'scene', 'three.js', 'color']
     bad_words.each do |w|
-      assert_no_match(/#{w}/i, Inspector::SYSTEM_PROMPT, "system prompt must not mention '#{w}'")
+      assert_false(Inspector::SYSTEM_PROMPT.downcase.include?(w))
     end
   end
 
-  # ------------------------------------------------------------
-  # FEW_SHOT — generic examples, no domain-specific content
-  # ------------------------------------------------------------
-
   def test_few_shot_has_pairs
-    assert_operator Inspector::FEW_SHOT.length, :>=, 4   # at least 2 pairs
+    assert_true(Inspector::FEW_SHOT.length >= 4)
     assert_equal 0, Inspector::FEW_SHOT.length % 2       # even count
   end
 
   def test_few_shot_alternates_user_assistant
     Inspector::FEW_SHOT.each_with_index do |entry, i|
       expected_role = (i % 2 == 0) ? 'user' : 'assistant'
-      assert_equal expected_role, entry[:role], "entry #{i} role"
+      assert_equal expected_role, entry[:role]
     end
   end
 
   def test_few_shot_no_domain_specific_words
-    bad_words = ['mesh', 'cube', 'sphere', 'three\.js']
+    bad_words = ['mesh', 'cube', 'sphere', 'three.js']
     Inspector::FEW_SHOT.each do |entry|
       bad_words.each do |w|
-        assert_no_match(/#{w}/i, entry[:content], "few-shot must not mention '#{w}': #{entry[:content]}")
+        assert_false(entry[:content].downcase.include?(w))
       end
     end
   end
-
-  # ------------------------------------------------------------
-  # initial_prompts — composes system + few-shot
-  # ------------------------------------------------------------
 
   def test_initial_prompts_starts_with_system_role
     arr = Inspector.initial_prompts
@@ -167,10 +142,6 @@ class TestInspector < Test::Unit::TestCase
     end
   end
 
-  # ------------------------------------------------------------
-  # build_user_message — composes runtime prompt with optional context
-  # ------------------------------------------------------------
-
   def test_build_user_message_with_no_context
     json = '{"x":1}'
     assert_equal json, Inspector.build_user_message(json, nil)
@@ -181,9 +152,16 @@ class TestInspector < Test::Unit::TestCase
     json = '{"x":1}'
     ctx = 'これは three.js scene の mesh 配列です'
     msg = Inspector.build_user_message(json, ctx)
-    assert_match(/three\.js/, msg)
-    assert_match(/\{"x":1\}/, msg)
+    assert_true(msg.match?(/three\.js/))
+    assert_true(msg.match?(/\{"x":1\}/))
     # context appears before the JSON dump
-    assert_operator msg.index(ctx), :<, msg.index(json)
+    assert_true(msg.index(ctx) < msg.index(json))
+  end
+end
+
+class PinnedVersionTest < Picotest::Test
+  def test_the_page_loads_the_picoruby_that_the_tests_run_on
+    page = File.read("#{ENV['PICO_TEST_DIR']}/../web/main.js")
+    assert_true(page.include?("/@picoruby/wasm-wasi@#{RUBY_ENGINE_VERSION}/dist/"))
   end
 end

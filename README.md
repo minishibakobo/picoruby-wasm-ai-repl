@@ -1,6 +1,6 @@
 # picoruby-wasm-ai-repl
 
-> ⚠️ **WIP / 実験プロジェクト** ── 2026 年 5 月の数日で書き散らした遊び場。 本番運用は想定外。 仕様は予告なく変わるし、 コミット履歴も整っとらん。
+> 実験の project です。本番での利用は想定していません。
 
 Chrome の組み込み AI (Gemini Nano / Prompt API) で **(1)** PicoRuby × three.js のコードを streaming 生成して即時実行し、 **(2)** 任意の Ruby 値を walk して on-device で自然言語に narrate する、 ライブコーディング REPL + Generic Memory Inspector。
 
@@ -19,7 +19,7 @@ Chrome の組み込み AI (Gemini Nano / Prompt API) で **(1)** PicoRuby × thr
                                      end
 ```
 
-### 2. Generic Memory Inspector (v2.4+)
+### 2. Generic Memory Inspector
 
 inspect tab に **target expression**(任意の Ruby 式)、 **depth**(再帰深さ)、 **context**(任意言語の補足)を入力 → universal walker が値を JSON 化 → on-device LLM が **同じ言語** で narrate。
 
@@ -54,7 +54,7 @@ walk 結果の pretty-printed JSON は AI narration の下に並ぶので、 「
 ghq get github.com/minishibakobo/picoruby-wasm-ai-repl
 cd $(ghq root)/github.com/minishibakobo/picoruby-wasm-ai-repl
 bundle install
-bundle exec rake server         # http://localhost:8000/
+rake server         # http://localhost:8000/
 ```
 
 ブラウザで `http://localhost:8000/` を開く。 status が `ready` になったら準備完了。
@@ -71,31 +71,6 @@ bundle exec rake server         # http://localhost:8000/
 
 ## 仕組み
 
-### ファイル構成
-
-```
-picoruby-wasm-ai-repl/
-├── README.md
-├── LICENSE
-├── Gemfile
-├── Rakefile               # rake server / rake test
-├── .gitignore
-├── docs/
-│   ├── blog/2026-05-04-on-device-ai-picoruby-wasm.md   # 7-chapter 振り返り
-│   └── superpowers/{specs, plans}/
-├── test/
-│   ├── helper.rb
-│   └── test_inspector.rb  # 34 tests / 97 assertions (test-unit)
-└── web/
-    ├── index.html
-    ├── style.css
-    ├── main.js            # three.js + AI streaming + key handler + tab switching
-    ├── main.rb            # class Lib + class App (PicoRuby:wasm エントリ)
-    ├── inspector.rb       # Inspector module: walker + JSON encoder + prompts
-    ├── server.rb          # WEBrick dev server
-    └── favicon.svg
-```
-
 ### AI コード生成 flow
 
 1. editor が comment-only なら AI モード起動
@@ -104,7 +79,7 @@ picoruby-wasm-ai-repl/
 4. 各 chunk を `JS.global.insertAt(editor, chunk)` でカーソル位置挿入
 5. 完了 → `JS.global.scheduleRun(editor.value)` → setTimeout(0) escape → 新タスクで eval
 
-### Generic Inspector flow (v2.4+)
+### Generic Inspector flow
 
 ```
 Inspect ボタン → window.run('App.handle_inspect((<expr>), <depth>, <ctx>)')
@@ -128,52 +103,24 @@ walker は domain 知識ゼロ:
 
 ### `class Object\n…\nend` wrap
 
-`picorb_create_task` で投入したコードの target_class が固定されないので、 **全コードを `class Object\n…\nend` で包む** ことで Object に固定。 `main.js` の `buildWrap` が自動でやる。
+`main.js` の `buildWrap` は、実行するコードを `class Object … end` と `begin/rescue` で包みます。定数とメソッドは Object に入り、例外は console タブに出ます。
 
 ### scheduleRun setTimeout(0) escape
 
-`picorb_create_task` を **既存タスク内から** 呼ぶと nested task 制約で動かん。 `setTimeout(() => picorb_create_task(...), 0)` で task ループの外に escape する。
+AI が書いたコードは、書いた task の中からではなく、`setTimeout(0)` で別の task にして走らせます。
 
 ## テスト
 
 ```bash
-bundle exec rake test     # 34 tests, 97 assertions
+rake test     # web/inspector.rb を PicoRuby の上で確かめる
+rake lint     # CRuby で動くコードの RuboCop (Lint だけ)
 ```
 
-純粋 Ruby の `Inspector` module は MRI 上で test-unit で単体テスト可能(JS 不要)。 ブラウザ統合は **navigator.webdriver gate** のため通常 Chrome での手動 smoke のみ。
+`picorake` でも同じように動きます。`rake test` は [`pico`](https://github.com/minishibakobo/picoruby-selfhost) を使います。PicoRuby の版は `pico.yml` と `pico.lock` にあり、`web/main.js` が読み込む PicoRuby.wasm がそれと同じ版であることも `rake test` が確かめます。`bundle install` の CRuby は `.ruby-version` の版です。
 
-## 設計仕様 / 振り返り
+Gemini Nano を使う生成と narrate は、自動のテストが無く、通常の Chrome で手で確かめます。
 
-- 設計 spec: `docs/superpowers/specs/2026-05-04-v2.3-memory-inspector-design.md`
-- 実装 plan: `docs/superpowers/plans/2026-05-04-v2.3-memory-inspector.md`
-- 7 章ブログ草稿(コード生成の手法 → 限界 → 仮説転換 → MVP → 評価 → v2.4 generic 化 → 次の山): `docs/blog/2026-05-04-on-device-ai-picoruby-wasm.md`
-
-## バージョン履歴
-
-| tag | 概要 |
-|---|---|
-| v1 | 5 層レイヤー over-engineered prototype(全捨て) |
-| v2 | 2 ファイル simple 化(main.js + main.rb) |
-| v2.1 | orchestration を Ruby 側に寄せる |
-| v2.2 | 全肯定 imperative system prompt + few-shot 8 例で Nano 安定化 |
-| v2.3 | scene-specific Memory Inspector MVP(mesh の type/color/position/scale) |
-| v2.4 | Generic Inspector ── domain 知識ゼロ、 universal walker、 user-supplied context、 ja/en 対応 |
-| v2.5 | walk tree pretty-printed display + inspectable list button + 拡大 layout |
-
-## 既知の制約 (PicoRuby:wasm)
-
-エディタで実行する Ruby (AI 生成コード含む) は以下に縛られる:
-
-| 制約 | 回避 |
-|---|---|
-| `lambda` / `->` / `proc` 不可 | `def self.x` |
-| `defined?` 不可 | 明示 nil チェック |
-| `Hash#fetch` 不可 | `hash[:key]` |
-| `String#reverse` / `String#rjust` 不可 | 手書きループ |
-| inline `rescue` 不可 | `begin/rescue/end` |
-| `Math::PI` 不在 | `3.14159` 直書き |
-| `picorb_create_task` を Ruby task 内から呼ぶ | `setTimeout(0)` で escape |
-| `Object.constants` が task-local | `class Object; ...; end` ラップ |
+コード生成の手法と、その限界から inspector に至るまでの記事の草稿が `docs/blog/` にあります。
 
 ## 関連
 

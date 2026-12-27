@@ -1,10 +1,8 @@
-#!/usr/bin/env ruby
-# Local dev server for picoruby-wasm-ai-repl
-# Usage: ruby web/server.rb [port]
+# Serves this directory
 
 require 'webrick'
 
-port = (ENV['PORT'] || ARGV[0] || 8000).to_i
+port = (ARGV[0] || 8000).to_i
 root = File.expand_path(File.dirname(__FILE__))
 
 WEBrick::HTTPUtils::DefaultMimeTypes['wasm'] = 'application/wasm'
